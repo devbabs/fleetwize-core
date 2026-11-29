@@ -48,15 +48,15 @@ type RoleOption = {
     canBeAssignedVehicle: boolean;
 };
 
-// Inside your component props: add roleOptions: RoleOption[]
-const defaultRoleId = roleOptions.find((r) => r.slug === 'driver')?.id ?? roleOptions[0]?.id ?? '';
+// // Inside your component props: add roleOptions: RoleOption[]
+// const defaultRoleId = roleOptions.find((r) => r.slug === 'driver')?.id ?? roleOptions[0]?.id ?? '';
 
-// In useForm:
-role_id: defaultRoleId ? String(defaultRoleId) : '',
+// // In useForm:
+// role_id: defaultRoleId ? String(defaultRoleId) : '',
 
-// Derive eligibility dynamically:
-const selectedRole = roleOptions.find((r) => String(r.id) === String(data.role_id));
-const canAssignVehicle = Boolean(selectedRole?.canBeAssignedVehicle);
+// // Derive eligibility dynamically:
+// const selectedRole = roleOptions.find((r) => String(r.id) === String(data.role_id));
+// const canAssignVehicle = Boolean(selectedRole?.canBeAssignedVehicle);
 
 const ROLE_LABELS: Record<string, string> = {
     driver: 'Driver',
@@ -439,6 +439,7 @@ return;
 export default function DriversIndex({
     staff,
     filters,
+    roleOptions,
     vehicleOptions,
 }: {
     staff: Paginated<StaffRow>;
@@ -487,6 +488,9 @@ return;
             },
         });
     };
+
+    const selectedRole = roleOptions.find((r) => String(r.id) === String(data.role_id));
+    const canAssignVehicle = Boolean(selectedRole?.canBeAssignedVehicle);
 
     return (
         <CompanyLayout title="Company Staff">
