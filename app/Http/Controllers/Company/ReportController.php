@@ -20,6 +20,7 @@ use Inertia\Response as InertiaResponse;
 use Spatie\LaravelPdf\Facades\Pdf;
 use Spatie\SimpleExcel\SimpleExcelWriter;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
+use App\Services\SystemLogService;
 
 class ReportController extends Controller
 {
@@ -35,15 +36,60 @@ class ReportController extends Controller
         ]);
     }
 
-    public function download(Request $request): HttpResponse
+    public function download(Request $request, SystemLogService $systemLog): HttpResponse
     {
         $company = $this->currentCompany($request);
 
         $type = (string) $request->route('type');
         $format = (string) $request->route('format');
 
+        $allowedTypes = [
+            'fleet-summary',
+            'trips',
+            'alarms',
+            'driver-scorecard',
+            'idle-utilization',
+            'fuel',
+            'maintenance',
+        ];
+
+        abort_unless(in_array($type, $allowedTypes, true), 404, "Report type '{$type}' not found");
+
         $startDate = $request->date('from') ? Carbon::parse($request->input('from'))->startOfDay() : now()->subDays(7)->startOfDay();
         $endDate = $request->date('to') ? Carbon::parse($request->input('to'))->endOfDay() : now()->endOfDay();
+
+        $usesDateRange = ! in_array($type, ['fleet-summary', 'maintenance'], true);
+
+        $description = $usesDateRange
+            ? sprintf(
+                'Exported %s report (%s) for %s to %s.',
+                str_replace('-', ' ', $type),
+                strtoupper($format),
+                $startDate->toDateString(),
+                $endDate->toDateString(),
+            )
+            : sprintf(
+                'Exported %s report (%s).',
+                str_replace('-', ' ', $type),
+                strtoupper($format),
+            );
+
+        $systemLog->log(
+            event: 'report.exported',
+            description: $description,
+            metadata: array_filter([
+                'report_type' => $type,
+                'format' => $format,
+                'date_from' => $usesDateRange ? $startDate->toDateString() : null,
+                'date_to' => $usesDateRange ? $endDate->toDateString() : null,
+                'vehicle_id' => $request->input('vehicle_id', 'all'),
+                'category' => $request->input('category', 'all'),
+            ], fn ($v) => $v !== null),
+            company: $company,
+            request: $request,
+            category: 'report',
+            severity: 'info',
+        );
 
         return match ($type) {
             'fleet-summary'    => $this->exportFleetSummary($request, $company, $format),
@@ -53,7 +99,6 @@ class ReportController extends Controller
             'idle-utilization' => $this->exportIdleUtilization($request, $company, $format, $startDate, $endDate),
             'fuel'             => $this->exportFuel($request, $company, $format, $startDate, $endDate),
             'maintenance'      => $this->exportMaintenance($request, $company, $format),
-            default            => abort(404, "Report type '{$type}' not found"),
         };
     }
 

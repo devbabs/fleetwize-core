@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
@@ -43,6 +44,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable(['meter_reading', 'date', 'litres', 'price_per_litre', 'reference'])]
 class VehicleFuelEntry extends Model
 {
+    use Auditable;
     protected function casts(): array
     {
         return [

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use App\Models\MaintenanceAlert;
 use App\Models\MaintenanceRecord;
 use App\Models\Vehicle;
@@ -11,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class MaintenanceSchedule extends Model
 {
+    use Auditable;
     //
     protected $guarded = [];
 

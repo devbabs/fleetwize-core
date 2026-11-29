@@ -605,8 +605,13 @@ class VehicleController extends Controller
         ]);
     }
 
-    public function sendCommand(Request $request, string $company_slug, Vehicle $vehicle, TraccarService $traccar)
-    {
+    public function sendCommand(
+        Request $request,
+        string $company_slug,
+        Vehicle $vehicle,
+        TraccarService $traccar,
+        SystemLogService $systemLog,
+    ) {
         $company = $this->currentCompany($request);
         abort_unless($vehicle->company_id === $company->id, 404);
 
@@ -622,10 +627,7 @@ class VehicleController extends Controller
         $protocol = $vehicle->trackerState?->protocol ?? 'teltonika';
         $deviceId = (int) $vehicle->traccar_device_id;
 
-        // Map high-level fleet action to protocol-specific command
         [$type, $commandData] = match ($validated['action']) {
-            // Teltonika triggers DOUT1 immobilizer relay via "setdigout 1" / "setdigout 0"
-            // JT808 / VD40 uses Traccar's native engineStop / engineResume command type
             'immobilize' => $protocol === 'teltonika'
                 ? ['custom', 'setdigout 1']
                 : ['engineStop', ''],
@@ -648,14 +650,45 @@ class VehicleController extends Controller
 
         $traccar->sendCommand($deviceId, $commandData, $type);
 
-        // Update local blocked state immediately if immobilizing/restoring
+        $oldValues = null;
+        $newValues = null;
+
         if ($validated['action'] === 'immobilize' && $vehicle->trackerState) {
+            $oldValues = ['is_blocked' => (bool) $vehicle->trackerState->is_blocked];
             $vehicle->trackerState->update(['is_blocked' => true]);
+            $newValues = ['is_blocked' => true];
         } elseif ($validated['action'] === 'restore' && $vehicle->trackerState) {
+            $oldValues = ['is_blocked' => (bool) $vehicle->trackerState->is_blocked];
             $vehicle->trackerState->update(['is_blocked' => false]);
+            $newValues = ['is_blocked' => false];
         }
 
-        // FRD VC-02 & RBAC-03: Log command with timestamp, issuing user, and vehicle ID
+        $isHighRisk = in_array($validated['action'], ['immobilize', 'restore'], true);
+
+        $systemLog->log(
+            event: "command.{$validated['action']}",
+            description: sprintf(
+                'Sent %s command to vehicle %s.',
+                str_replace('_', ' ', $validated['action']),
+                $vehicle->license_plate ?: "#{$vehicle->id}",
+            ),
+            subject: $vehicle,
+            metadata: [
+                'traccar_device_id' => $deviceId,
+                'protocol' => $protocol,
+                'action' => $validated['action'],
+                'type' => $type,
+                'command' => $commandData,
+            ],
+            company: $company,
+            request: $request,
+            oldValues: $oldValues,
+            newValues: $newValues,
+            category: 'command',
+            severity: $isHighRisk ? 'critical' : 'warning',
+        );
+
+        // FRD VC-02 & RBAC-03: Keep application file log alongside audit trail
         Log::info('Vehicle remote command dispatched', [
             'company_id' => $company->id,
             'vehicle_id' => $vehicle->id,

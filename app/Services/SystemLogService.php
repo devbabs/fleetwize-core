@@ -51,6 +51,7 @@ class SystemLogService
         $companyId = $company?->id
             ?? $request?->attributes->get('company')?->id
             ?? ($subject && isset($subject->company_id) ? $subject->company_id : null);
+            ?? ($subject && method_exists($subject, 'vehicle') ? $subject->vehicle?->company_id : null);
 
         // Normalize legacy metadata['before'] + metadata['changes'] into clean diffs
         if ($oldValues === null && $newValues === null && isset($metadata['changes']) && is_array($metadata['changes'])) {

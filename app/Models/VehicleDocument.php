@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use App\Models\DocumentReminderLog;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -48,6 +49,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 ])]
 class VehicleDocument extends Model
 {
+    use Auditable;
+
     protected function casts(): array
     {
         return [
