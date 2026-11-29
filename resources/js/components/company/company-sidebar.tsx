@@ -8,14 +8,12 @@ import {
     Receipt,
     Settings,
     Shapes,
+    Shield,
     ShieldAlert,
     Truck,
     Users,
     Wrench,
 } from 'lucide-react';
-
-import { Shield } from 'lucide-react';
-import { usePermission } from '@/hooks/use-permission';
 
 import { NavUser } from '@/components/nav-user';
 import {
@@ -29,30 +27,38 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
+import { usePermission } from '@/hooks/use-permission';
 import type { NavItem } from '@/types';
 
-const { can } = usePermission();
+type PermissionNavItem = NavItem & {
+    permission?: string;
+};
 
-const navItems: NavItem[] = [
-    { title: 'Overview', href: '/overview', icon: LayoutDashboard },
-    { title: 'Live Tracking', href: '/live-tracking', icon: MapPinned },
-    { title: 'Geofencing', href: '/geofences', icon: Shapes },
-    { title: 'Vehicles', href: '/vehicles', icon: Truck },
-    { title: 'Company Staff', href: '/drivers', icon: Users },
-    { title: 'Maintenance', href: '/maintenance', icon: Wrench },
-    { title: 'Fuel', href: '/fuel', icon: Fuel },
-    { title: 'Expenses', href: '/expenses', icon: Receipt },
-    { title: 'Alarms & Alerts', href: '/alarms', icon: ShieldAlert },
+const navItems: PermissionNavItem[] = [
+    { title: 'Overview', href: '/overview', icon: LayoutDashboard, permission: 'overview.view' },
+    { title: 'Live Tracking', href: '/live-tracking', icon: MapPinned, permission: 'live_tracking.view' },
+    { title: 'Geofencing', href: '/geofences', icon: Shapes, permission: 'geofences.view' },
+    { title: 'Vehicles', href: '/vehicles', icon: Truck, permission: 'vehicles.view' },
+    { title: 'Company Staff', href: '/drivers', icon: Users, permission: 'staff.view' },
+    { title: 'Maintenance', href: '/maintenance', icon: Wrench, permission: 'maintenance.view' },
+    { title: 'Fuel', href: '/fuel', icon: Fuel, permission: 'fuel.view' },
+    { title: 'Expenses', href: '/expenses', icon: Receipt, permission: 'expenses.view' },
+    { title: 'Alarms & Alerts', href: '/alarms', icon: ShieldAlert, permission: 'alarms.view' },
     { title: 'Issues', href: '/issues', icon: ClipboardList },
-    { title: 'Reports', href: '/reports', icon: FileText },
+    { title: 'Reports', href: '/reports', icon: FileText, permission: 'reports.view' },
     { title: 'Settings', href: '/settings', icon: Settings },
-    { title: 'Roles', href: '/roles', icon: FileText },
-    { title: 'System Logs', href: '/system-logs', icon: Shield },
-    { title: 'Driver Scorecard', href: '/drivers-scorecard', icon: FileText },
+    { title: 'Roles', href: '/roles', icon: Shield, permission: 'roles.view' },
+    { title: 'System Logs', href: '/system-logs', icon: FileText, permission: 'system_logs.view' },
+    { title: 'Driver Scorecard', href: '/drivers-scorecard', icon: FileText, permission: 'scorecards.view' },
 ];
 
 export function CompanySidebar() {
     const { url } = usePage();
+    const { can } = usePermission();
+
+    const visibleNavItems = navItems.filter(
+        (item) => !item.permission || can(item.permission),
+    );
 
     return (
         <Sidebar collapsible="icon" variant="inset">
@@ -78,7 +84,7 @@ export function CompanySidebar() {
                 <SidebarGroup className="px-2 py-0">
                     <SidebarGroupLabel>Fleet</SidebarGroupLabel>
                     <SidebarMenu>
-                        {navItems.map((item) => {
+                        {visibleNavItems.map((item) => {
                             const isActive = url === item.href || url.startsWith(`${String(item.href)}/`);
 
                             return (
