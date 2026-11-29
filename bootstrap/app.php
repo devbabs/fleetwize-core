@@ -52,6 +52,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'admin' => EnsureUserIsAdmin::class,
             'agent' => EnsureUserIsAgent::class,
             'company' => EnsureCompanyTenant::class,
+            'permission' => EnsureCompanyPermission::class,
             'company-workshop' => EnsureWorkshopTenant::class,
             'tracker-webhook-secret' => EnsureValidTrackerWebhookSecret::class,
             'company.permission' => EnsureCompanyPermission::class,
