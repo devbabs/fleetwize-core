@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Permission;
 use App\Support\PortalContext;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -41,16 +42,41 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'name' => config('app.name'),
-            'auth' => [
+            'auth' => fn () => [
                 'user' => $request->user(),
-                'permissions' => ($request->user() && ($company = $request->attributes->get('company')))
-                    ? $request->user()->permissionsForCompany($company)
-                    : [],
+                'permissions' => $this->resolveCompanyPermissions($request),
             ],
             'portal' => $portal['portal'],
             'company' => $portal['company'],
             'workshop' => $portal['workshop'],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];
+    }
+
+    /**
+ * @return list<string>
+ */
+    protected function resolveCompanyPermissions(Request $request): array
+    {
+        $user = $request->user();
+
+        if (! $user) {
+            return [];
+        }
+
+        if ((bool) $user->is_root_user) {
+            return Permission::query()
+                ->where('status', 1)
+                ->pluck('slug')
+                ->all();
+        }
+
+        $company = $request->attributes->get('company');
+
+        if (! $company) {
+            return [];
+        }
+
+        return $user->permissionsForCompany($company);
     }
 }

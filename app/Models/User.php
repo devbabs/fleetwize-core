@@ -233,19 +233,25 @@ class User extends Authenticatable implements PasskeyUser
 
     public function permissionsForCompany(Company $company): array
     {
+        if ((bool) $this->is_root_user) {
+            return Permission::query()
+                ->where('status', 1)
+                ->pluck('slug')
+                ->all();
+        }
+
         $companyUser = $this->companyUsers()
             ->where('company_id', $company->id)
             ->with('assignedRole.permissions')
             ->first();
 
-        // System admin role inside the company always has full tenant access
         if ($companyUser?->assignedRole?->is_system) {
-            return \Obrainwave\AccessTree\Models\Permission::query()
+            return Permission::query()
+                ->where('status', 1)
                 ->pluck('slug')
                 ->all();
         }
 
-        // Fall back to AccessTree's user_roles filtered by company_id if multi-role per user is enabled
         return $this->roles()
             ->where('roles.company_id', $company->id)
             ->with('permissions:id,slug')
