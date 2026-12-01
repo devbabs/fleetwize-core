@@ -13,8 +13,8 @@ type Stats = {
     onlineIdleNow: number;
     idleNow: number;
     offlineNow: number;
-    openFaults: number;
-    faultsToday: number;
+    openAlerts: number;
+    alertsToday: number;
     upcomingService: number;
     overdueService: number;
     dueSoonService: number;
@@ -53,32 +53,32 @@ const tooltipStyle = {
 
 export default function Overview({ stats, recentFaults, charts }: { stats: Stats; recentFaults: RecentFault[]; charts: Charts }) {
     const statTiles = [
-       {
+        {
             label: 'Total Vehicles',
             value: stats.totalVehicles,
             icon: Truck,
             accent: 'text-brand-navy dark:text-white',
         },
         {
-            label: 'Online Now',
-            value: stats.onlineNow,
-            sub: `${stats.movingNow} moving · ${stats.onlineIdleNow} online-idle`,
+            label: 'Moving',
+            value: stats.movingNow,
+            sub: `${stats.onlineIdleNow} online-idle · ${stats.idleNow} idle`,
             icon: Activity,
             accent: 'text-brand-green',
         },
         {
             label: 'Open Alerts',
-            value: stats.openFaults,
-            sub: `${stats.faultsToday} logged today`,
+            value: stats.openAlerts,
+            sub: `${stats.alertsToday ?? 0} logged today`,
             icon: AlertTriangle,
             accent: 'text-amber-600 dark:text-amber-400',
         },
-        {   
+        {
             label: 'Upcoming Service',
             value: stats.upcomingService,
-            sub: `${stats.overdueService} overdue · ${stats.dueSoonService} due soon`,
+            sub: `${stats.overdueService ?? 0} overdue · ${stats.dueSoonService ?? 0} due soon`,
             icon: Wrench,
-            accent: stats.overdueService > 0 ? 'text-destructive' : 'text-brand-navy dark:text-white',
+            accent: (stats.overdueService ?? 0) > 0 ? 'text-destructive' : 'text-brand-navy dark:text-white',
         },
     ];
 
