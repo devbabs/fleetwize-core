@@ -244,7 +244,7 @@ class DashboardController extends Controller
                 'title' => $fault->obd_code ?? 'OBD Fault',
                 'description' => $fault->meaning ?? $fault->obd_description ?? 'Diagnostic fault reported.',
                 'severity' => $fault->severity ?? 2,
-                'logTime' => $fault->log_time?->toIso8601String(),
+                'logTime' => $fault->log_time?->toIso8601String() ?? $fault->created_at?->toIso8601String(),
             ]);
 
         $recentAlarms = $vehicleIds->isEmpty() ? collect() : $openAlarmsQuery()
@@ -266,7 +266,7 @@ class DashboardController extends Controller
                     'title' => $label,
                     'description' => $description,
                     'severity' => in_array($type, $highSeverityTypes, true) ? 3 : 2,
-                    'logTime' => $alarm->gps_time?->toIso8601String(),
+                    'logTime' => $alarm->gps_time?->toIso8601String() ?? $alarm->created_at?->toIso8601String(),
                 ];
             });
 

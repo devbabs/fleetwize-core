@@ -227,9 +227,14 @@ export default function Overview({ stats, recentFaults, charts }: { stats: Stats
                                         </p>
                                         <p className="truncate text-xs text-muted-foreground">{alert.description}</p>
                                     </div>
-                                    <Badge variant={alert.severity && alert.severity >= 3 ? 'destructive' : 'secondary'}>
-                                        {alert.severity && alert.severity >= 3 ? 'High' : 'Medium'}
-                                    </Badge>
+                                    <div className="flex shrink-0 items-center gap-3">
+                                        <span className="whitespace-nowrap text-xs text-muted-foreground">
+                                            {formatDateTime(alert.logTime)}
+                                        </span>
+                                        <Badge variant={alert.severity && alert.severity >= 3 ? 'destructive' : 'secondary'}>
+                                            {alert.severity && alert.severity >= 3 ? 'High' : 'Medium'}
+                                        </Badge>
+                                    </div>
                                 </Link>
                             ))}
                         </div>
