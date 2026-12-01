@@ -350,7 +350,9 @@ const eventTypeLabels: Record<string, string> = {
     ignitionOff: 'Ignition Off',
     deviceMoving: 'Vehicle Moving',
     deviceStopped: 'Vehicle Stopped',
+    deviceOverspeed: 'Overspeeding',
     alarm: 'Alarm',
+    geofenceBreach: 'Geofence Breach',
     geofenceEnter: 'Geofence Enter',
     geofenceExit: 'Geofence Exit',
     maintenance: 'Maintenance',
@@ -531,30 +533,44 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
     // are separate underlying tables — their ids can collide, so tag each
     // with its source for a stable key before merging into one list of
     // "something's open for this vehicle".
+
     const openAlerts = [
         ...(vehicle.faults ?? []).map((fault) => ({
             key: `fault-${fault.id}`,
             type: 'fault',
+            isBreach: false,
             title: fault.meaning ?? fault.code ?? 'Fault',
             logTime: fault.logTime,
             clearedAt: fault.clearedAt,
             severity: fault.severity,
         })),
 
-        ...(vehicle.events ?? []).map((event) => ({
-            key: `event-${event.id}`,
-            type: 'event',
-            title:
-                event.alarm ??
-                eventTypeLabels[event.eventType] ??
-                event.eventType,
-            logTime: event.logTime,
-            clearedAt: null,
-            severity: null,
-        })),
+        ...(vehicle.events ?? [])
+            .filter((event) => !ROUTINE_EVENT_TYPES.has(event.eventType))
+            .map((event) => {
+                const message =
+                    typeof event.attributes?.message === 'string' &&
+                    event.attributes.message.trim() !== ''
+                        ? event.attributes.message
+                        : null;
+
+                return {
+                    key: `event-${event.id}`,
+                    type: 'event',
+                    isBreach: event.eventType === 'geofenceBreach' || Boolean(event.isBreach),
+                    title:
+                        message ??
+                        event.alarm ??
+                        eventTypeLabels[event.eventType] ??
+                        event.eventType,
+                    logTime: event.logTime,
+                    clearedAt: event.acknowledgedAt ?? null,
+                    severity: event.severity ?? null,
+                };
+            }),
     ]
-        .filter((alert) => !alert.clearedAt)
-        .sort((a, b) => (b.logTime ?? '').localeCompare(a.logTime ?? ''));
+    .filter((alert) => !alert.clearedAt)
+    .sort((a, b) => (b.logTime ?? '').localeCompare(a.logTime ?? ''));
 
     // Live odometer fallback: liveState.odometer -> vehicle.mileage -> 0
     const currentLiveOdometer = Math.round(
@@ -979,6 +995,8 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
 
                                                         {alert.type === 'fault' ? (
                                                             <Badge variant="destructive">Fault</Badge>
+                                                        ) : alert.isBreach ? (
+                                                            <Badge variant="destructive">Breach</Badge>
                                                         ) : (
                                                             <Badge variant="outline">Event</Badge>
                                                         )}
