@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Company;
 
 use App\Http\Controllers\Company\Concerns\ResolvesCompany;
 use App\Http\Controllers\Controller;
+use App\Models\VehicleAlarm;
 use App\Models\VehicleEvent;
 use App\Models\VehicleFault;
 use App\Models\VehicleServiceEntry;
@@ -54,58 +55,98 @@ class DashboardController extends Controller
 
         $offlineCount = max($totalVehicles - $onlineCount - $idleCount, 0);
 
-        // Routine telemetry events that should NOT count as actionable alerts
-        $routineEventTypes = [
+        // Routine telemetry states excluded from actionable alerts (matches VehicleController@show)
+        $routineAlarmTypes = [
             'ignitionOn',
             'ignitionOff',
             'deviceMoving',
             'deviceStopped',
             'deviceOnline',
+            'deviceOffline',
+            'commandResult',
             'queuedCommandSent',
         ];
 
-        $eventLabels = [
+        $highSeverityTypes = [
+            'deviceOverspeed',
+            'overspeed',
+            'powerCut',
+            'powerOff',
+            'accident',
+            'crash',
+            'highCoolantTemp',
+            'fault',
+            'sos',
+            'tow',
+            'movement',
+        ];
+
+        $alarmLabels = [
             'deviceOverspeed' => 'Overspeeding',
+            'overspeed' => 'Overspeeding',
             'geofenceBreach' => 'Geofence Breach',
             'geofenceEnter' => 'Geofence Enter',
             'geofenceExit' => 'Geofence Exit',
+            'powerCut' => 'Power Cut',
+            'powerOff' => 'Power Off',
+            'lowBattery' => 'Low Battery',
+            'lowPower' => 'Low Power',
+            'hardBraking' => 'Harsh Braking',
+            'hardAcceleration' => 'Harsh Acceleration',
+            'hardCornering' => 'Harsh Cornering',
+            'vibration' => 'Vibration Alert',
+            'tow' => 'Tow Alert',
+            'sos' => 'SOS Alert',
+            'accident' => 'Accident Alert',
+            'crash' => 'Crash Alert',
+            'highCoolantTemp' => 'High Coolant Temp',
             'maintenance' => 'Maintenance Due',
+            'idle' => 'Excessive Idling',
             'alarm' => 'Tracker Alarm',
         ];
 
-        // 1. Open Alerts (OBD Faults + Non-routine Tracker Events)
+        $hasAckAt = Schema::hasColumn('vehicle_alarms', 'acknowledged_at');
+        $hasClearedAt = Schema::hasColumn('vehicle_alarms', 'cleared_at');
+        $hasAckBool = Schema::hasColumn('vehicle_alarms', 'acknowledged');
+
+        $openAlarmsQuery = fn () => VehicleAlarm::query()
+            ->whereIn('vehicle_id', $vehicleIds)
+            ->whereNotIn('alarm_type', $routineAlarmTypes)
+            ->when($hasAckAt, fn ($q) => $q->whereNull('acknowledged_at'))
+            ->when(! $hasAckAt && $hasClearedAt, fn ($q) => $q->whereNull('cleared_at'))
+            ->when(! $hasAckAt && ! $hasClearedAt && $hasAckBool, fn ($q) => $q->where('acknowledged', false));
+
+        // 1. Open Alerts (Unresolved OBD Faults + Open Tracker Alarms)
         $openFaultsCount = $vehicleIds->isEmpty() ? 0 : VehicleFault::query()
             ->whereIn('vehicle_id', $vehicleIds)
             ->whereNull('cleared_at')
             ->count();
 
-        $openEventsCount = $vehicleIds->isEmpty() ? 0 : VehicleEvent::query()
-            ->whereIn('vehicle_id', $vehicleIds)
-            ->whereNull('acknowledged_at')
-            ->whereNotIn('event_type', $routineEventTypes)
-            ->count();
-
-        $openAlertsCount = $openFaultsCount + $openEventsCount;
+        $openAlarmsCount = $vehicleIds->isEmpty() ? 0 : $openAlarmsQuery()->count();
+        $openAlertsCount = $openFaultsCount + $openAlarmsCount;
 
         $faultsTodayCount = $vehicleIds->isEmpty() ? 0 : VehicleFault::query()
             ->whereIn('vehicle_id', $vehicleIds)
             ->whereDate('log_time', today())
             ->count();
 
-        $eventsTodayCount = $vehicleIds->isEmpty() ? 0 : VehicleEvent::query()
+        $alarmsTodayCount = $vehicleIds->isEmpty() ? 0 : VehicleAlarm::query()
             ->whereIn('vehicle_id', $vehicleIds)
-            ->whereNotIn('event_type', $routineEventTypes)
-            ->whereDate('log_time', today())
+            ->whereNotIn('alarm_type', $routineAlarmTypes)
+            ->whereDate('gps_time', today())
             ->count();
 
-        $alertsTodayCount = $faultsTodayCount + $eventsTodayCount;
+        $alertsTodayCount = $faultsTodayCount + $alarmsTodayCount;
 
-        // 2. Upcoming & Overdue Maintenance (Dynamic Schedule Engine)
+        // 2. Upcoming & Overdue Service (Dynamic Schedule Evaluation)
         $overdueServiceCount = 0;
         $dueSoonServiceCount = 0;
 
         foreach ($vehicles as $vehicle) {
-            $currentOdometer = $vehicle->trackerState?->odometer ?? $vehicle->mileage;
+            $rawOdometer = $vehicle->trackerState?->odometer;
+            $currentOdometer = ($rawOdometer !== null && $rawOdometer > 0 && $rawOdometer < 1_500_000)
+                ? (int) $rawOdometer
+                : ($vehicle->mileage ?? null);
 
             foreach ($vehicle->maintenanceSchedules as $schedule) {
                 $latestRecord = $vehicle->maintenanceRecords
@@ -157,7 +198,7 @@ class DashboardController extends Controller
             ->get()
             ->map(fn ($row) => ['category' => $row->category, 'count' => (int) $row->count]);
 
-        // 4. Alerts — Last 7 Days (Faults + Non-routine Events)
+        // 4. Alerts — Last 7 Days (Faults + Non-routine Tracker Alarms)
         $sevenDaysAgo = now()->subDays(6)->startOfDay();
 
         $faultsByDay = $vehicleIds->isEmpty() ? collect() : VehicleFault::query()
@@ -168,26 +209,26 @@ class DashboardController extends Controller
             ->groupBy(fn (VehicleFault $f) => $f->log_time->format('Y-m-d'))
             ->map->count();
 
-        $eventsByDay = $vehicleIds->isEmpty() ? collect() : VehicleEvent::query()
+        $alarmsByDay = $vehicleIds->isEmpty() ? collect() : VehicleAlarm::query()
             ->whereIn('vehicle_id', $vehicleIds)
-            ->whereNotIn('event_type', $routineEventTypes)
-            ->where('log_time', '>=', $sevenDaysAgo)
-            ->whereNotNull('log_time')
-            ->get(['log_time'])
-            ->groupBy(fn (VehicleEvent $e) => $e->log_time->format('Y-m-d'))
+            ->whereNotIn('alarm_type', $routineAlarmTypes)
+            ->where('gps_time', '>=', $sevenDaysAgo)
+            ->whereNotNull('gps_time')
+            ->get(['gps_time'])
+            ->groupBy(fn (VehicleAlarm $a) => $a->gps_time->format('Y-m-d'))
             ->map->count();
 
-        $faultsTrend = collect(range(6, 0))->map(function (int $daysAgo) use ($faultsByDay, $eventsByDay) {
+        $faultsTrend = collect(range(6, 0))->map(function (int $daysAgo) use ($faultsByDay, $alarmsByDay) {
             $date = now()->subDays($daysAgo);
             $key = $date->format('Y-m-d');
 
             return [
                 'date' => $date->format('D'),
-                'count' => (int) ($faultsByDay->get($key, 0) + $eventsByDay->get($key, 0)),
+                'count' => (int) ($faultsByDay->get($key, 0) + $alarmsByDay->get($key, 0)),
             ];
         });
 
-        // 5. Active Alerts Feed (Top 6 merged Faults + Tracker Events)
+        // 5. Active Alerts Feed (Top 6 merged Faults + Tracker Alarms)
         $recentFaults = $vehicleIds->isEmpty() ? collect() : VehicleFault::query()
             ->whereIn('vehicle_id', $vehicleIds)
             ->whereNull('cleared_at')
@@ -200,37 +241,36 @@ class DashboardController extends Controller
                 'vehicleId' => $fault->vehicle_id,
                 'vehicle' => $fault->vehicle->license_plate ?? $fault->vehicle->name,
                 'title' => $fault->obd_code ?? 'OBD Fault',
-                'description' => $fault->meaning ?? 'Diagnostic fault reported.',
+                'description' => $fault->meaning ?? $fault->obd_description ?? 'Diagnostic fault reported.',
                 'severity' => $fault->severity ?? 2,
                 'logTime' => $fault->log_time?->toIso8601String(),
             ]);
 
-        $recentEvents = $vehicleIds->isEmpty() ? collect() : VehicleEvent::query()
-            ->whereIn('vehicle_id', $vehicleIds)
-            ->whereNull('acknowledged_at')
-            ->whereNotIn('event_type', $routineEventTypes)
+        $recentAlarms = $vehicleIds->isEmpty() ? collect() : $openAlarmsQuery()
             ->with('vehicle:id,name,license_plate,make,model')
-            ->latest('log_time')
+            ->latest('gps_time')
             ->limit(6)
             ->get()
-            ->map(function (VehicleEvent $event) use ($eventLabels) {
-                $attrs = is_array($event->attributes) ? $event->attributes : [];
-                $customMessage = ! empty($attrs['message']) ? $attrs['message'] : null;
-                $alarmKey = $event->alarm ? ucfirst(preg_replace('/(?<!^)[A-Z]/', ' $0', $event->alarm)) : null;
+            ->map(function (VehicleAlarm $alarm) use ($alarmLabels, $highSeverityTypes) {
+                $type = (string) $alarm->alarm_type;
+                $label = $alarmLabels[$type] ?? ucfirst(preg_replace('/(?<!^)[A-Z]/', ' $0', $type));
+                $description = ($alarm->alarm_description && $alarm->alarm_description !== $type)
+                    ? $alarm->alarm_description
+                    : "{$label} triggered.";
 
                 return [
-                    'id' => "event-{$event->id}",
-                    'vehicleId' => $event->vehicle_id,
-                    'vehicle' => $event->vehicle->license_plate ?? $event->vehicle->name,
-                    'title' => $alarmKey ?? ($eventLabels[$event->event_type] ?? $event->event_type),
-                    'description' => $customMessage ?? ($eventLabels[$event->event_type] ?? 'Tracker alert triggered.'),
-                    'severity' => $event->severity ?? (in_array($event->event_type, ['geofenceBreach', 'alarm']) ? 3 : 2),
-                    'logTime' => $event->log_time?->toIso8601String(),
+                    'id' => "alarm-{$alarm->id}",
+                    'vehicleId' => $alarm->vehicle_id,
+                    'vehicle' => $alarm->vehicle->license_plate ?? $alarm->vehicle->name,
+                    'title' => $label,
+                    'description' => $description,
+                    'severity' => in_array($type, $highSeverityTypes, true) ? 3 : 2,
+                    'logTime' => $alarm->gps_time?->toIso8601String(),
                 ];
             });
 
         $activeAlerts = $recentFaults
-            ->concat($recentEvents)
+            ->concat($recentAlarms)
             ->sortByDesc('logTime')
             ->take(6)
             ->values();
