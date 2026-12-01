@@ -26,9 +26,30 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
  *
  * @mixin \Eloquent
  */
-#[Fillable(['company_id', 'name', 'shape', 'center_latitude', 'center_longitude', 'radius_meters', 'polygon', 'traccar_geofence_id', 'color'])]
+#[Fillable([
+    'company_id',
+    'name',
+    'shape',
+    'center_latitude',
+    'center_longitude',
+    'radius_meters',
+    'polygon',
+    'traccar_geofence_id',
+    'color',
+    'rule_type',
+    'alert_on_enter',
+    'alert_on_exit',
+    'alarm_on_breach',
+    'is_active',
+])]
 class Geofence extends Model
 {
+    public const RULE_AUTHORIZED = 'authorized'; // Stay inside -> exit is a breach
+
+    public const RULE_RESTRICTED = 'restricted'; // Keep out -> entry is a breach
+
+    public const RULE_MONITOR = 'monitor';       // Track entry/exit only -> no breach alarm
+
     protected function casts(): array
     {
         return [
@@ -36,22 +57,38 @@ class Geofence extends Model
             'center_longitude' => 'float',
             'radius_meters' => 'float',
             'polygon' => 'array',
+            'alert_on_enter' => 'boolean',
+            'alert_on_exit' => 'boolean',
+            'alarm_on_breach' => 'boolean',
+            'is_active' => 'boolean',
         ];
     }
 
-    /**
-     * @return BelongsTo<Company, $this>
-     */
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
     }
 
-    /**
-     * @return BelongsToMany<Vehicle, $this>
-     */
     public function vehicles(): BelongsToMany
     {
-        return $this->belongsToMany(Vehicle::class, 'vehicle_geofences');
+        return $this->belongsToMany(Vehicle::class, 'vehicle_geofences')
+            ->withPivot(['rule_type', 'alert_on_enter', 'alert_on_exit', 'alarm_on_breach'])
+            ->withTimestamps();
+    }
+
+    public function alarms(): HasMany
+    {
+        return $this->hasMany(VehicleAlarm::class);
+    }
+
+    public function isBreach(string $eventType, ?string $ruleOverride = null): bool
+    {
+        $rule = $ruleOverride ?? $this->rule_type ?? self::RULE_AUTHORIZED;
+
+        return match ($rule) {
+            self::RULE_AUTHORIZED => $eventType === 'geofenceExit',
+            self::RULE_RESTRICTED => $eventType === 'geofenceEnter',
+            default => false,
+        };
     }
 }

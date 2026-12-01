@@ -41,17 +41,34 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * @mixin \Eloquent
  */
-#[Fillable(['vehicle_id', 'obd_device_id', 'alarm_id', 'alarm_type', 'alarm_description', 'description', 'latitude', 'longitude', 'gps_time', 'acknowledged_at'])]
+#[Fillable([
+    'vehicle_id',
+    'geofence_id',
+    'obd_device_id',
+    'alarm_id',
+    'alarm_type',
+    'alarm_description',
+    'description',
+    'latitude',
+    'longitude',
+    'gps_time',
+    'acknowledged_at',
+])]
 class VehicleAlarm extends Model
 {
-    /**
-     * High/medium/low severity tiers, matching the badge tiers the Alarms
-     * & Alerts page already renders. Genuine `alarm`-type events (Traccar's
-     * own alarm taxonomy, e.g. sos/tamper/powerCut in attributes.alarm) are
-     * the only ones that warrant "high" — everything else here is a routine
-     * status transition, not something urgent.
-     */
-    private const HIGH_SEVERITY_ALARMS = ['sos', 'tamper', 'powerCut'];
+    private const HIGH_SEVERITY_ALARMS = [
+        'sos',
+        'tamper',
+        'tampering',
+        'removing',
+        'powerCut',
+        'powerOff',
+        'accident',
+        'crash',
+        'tow',
+        'movement',
+        'highCoolantTemp',
+    ];
 
     protected function casts(): array
     {
@@ -61,32 +78,41 @@ class VehicleAlarm extends Model
         ];
     }
 
-    /**
-     * @return BelongsTo<Vehicle, $this>
-     */
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
     }
 
-    /**
-     * Derived, not stored — a pure function of alarm_type/alarm_description,
-     * so retuning the tier mapping never needs a backfill.
-     */
+    public function geofence(): BelongsTo
+    {
+        return $this->belongsTo(Geofence::class);
+    }
+
+    public function isBreach(): bool
+    {
+        return $this->alarm_type === 'geofenceBreach';
+    }
+
     public function severity(): int
     {
+        if ($this->alarm_type === 'geofenceBreach') {
+            return 4;
+        }
+
         if ($this->alarm_type === 'alarm') {
             return in_array($this->alarm_description, self::HIGH_SEVERITY_ALARMS, true) ? 4 : 2;
         }
 
-        if ($this->alarm_type === 'deviceOffline') {
-            return 2;
+        if (in_array($this->alarm_type, self::HIGH_SEVERITY_ALARMS, true)) {
+            return 4;
         }
 
-        // Crossing a defined boundary is routine, not urgent, by default —
-        // same tier as any other unrecognized status transition.
-        if ($this->alarm_type === 'geofenceEnter' || $this->alarm_type === 'geofenceExit') {
-            return 1;
+        if (in_array($this->alarm_type, ['deviceOverspeed', 'overspeed'], true)) {
+            return 3;
+        }
+
+        if (in_array($this->alarm_type, ['deviceOffline', 'geofenceExit'], true)) {
+            return 2;
         }
 
         return 1;

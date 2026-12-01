@@ -48,10 +48,13 @@ class VehicleAlarmRecorded implements ShouldBroadcastNow
     {
         return [
             'vehicleId' => $this->vehicle->id,
+            'vehiclePlate' => $this->vehicle->license_plate,
+            'geofenceId' => $this->alarm->geofence_id,
             'alarmId' => $this->alarm->id,
             'alarmType' => $this->alarm->alarm_type,
             'alarmDescription' => $this->alarm->alarm_description,
             'severity' => $this->alarm->severity(),
+            'isBreach' => $this->alarm->isBreach(),
             'gpsTime' => $this->alarm->gps_time?->toIso8601String(),
             'latitude' => $this->alarm->latitude,
             'longitude' => $this->alarm->longitude,

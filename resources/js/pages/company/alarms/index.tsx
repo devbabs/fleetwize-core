@@ -67,7 +67,9 @@ const eventTypeLabels: Record<string, string> = {
     ignitionOff: 'Ignition Off',
     deviceMoving: 'Vehicle Moving',
     deviceStopped: 'Vehicle Stopped',
+    deviceOverspeed: 'Overspeeding',
     alarm: 'Alarm',
+    geofenceBreach: 'Geofence Breach',
     geofenceEnter: 'Geofence Enter',
     geofenceExit: 'Geofence Exit',
     maintenance: 'Maintenance',
@@ -87,15 +89,23 @@ function formatDateTime(value: string | null) {
 
 function eventTypeBadge(eventType: string) {
     switch (eventType) {
+        case 'geofenceBreach':
+            return <Badge variant="destructive">Geofence Breach</Badge>;
+
         case 'alarm':
             return <Badge variant="destructive">Alarm</Badge>;
 
-        case 'maintenance':
-            return <Badge variant="secondary">Maintenance</Badge>;
+        case 'deviceOverspeed':
+            return <Badge variant="destructive">Overspeeding</Badge>;
+
+        case 'geofenceExit':
+            return <Badge variant="secondary">Geofence Exit</Badge>;
 
         case 'geofenceEnter':
-        case 'geofenceExit':
-            return <Badge variant="outline">Geofence</Badge>;
+            return <Badge variant="outline">Geofence Enter</Badge>;
+
+        case 'maintenance':
+            return <Badge variant="secondary">Maintenance</Badge>;
 
         default:
             return <Badge variant="outline">{eventTypeLabels[eventType] ?? eventType}</Badge>;

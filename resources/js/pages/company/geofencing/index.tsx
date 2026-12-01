@@ -2,7 +2,7 @@ import { Head, router, useForm } from '@inertiajs/react';
 import type * as LeafletNamespace from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-draw/dist/leaflet.draw.css';
-import { Trash2 } from 'lucide-react';
+import { ShieldAlert, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type {
@@ -25,7 +25,15 @@ import { Label } from '@/components/ui/label';
 import CompanyLayout from '@/layouts/company/company-layout';
 import { cn } from '@/lib/utils';
 
+type RuleType = 'authorized' | 'restricted' | 'monitor';
+
 type VehicleOption = { id: number; label: string };
+
+type AssignedVehicle = {
+    id: number;
+    label: string;
+    ruleType: RuleType | null;
+};
 
 type GeofenceRow = {
     id: number;
@@ -36,9 +44,31 @@ type GeofenceRow = {
     radiusMeters: number | null;
     polygon: [number, number][] | null;
     color: string | null;
+    ruleType: RuleType;
+    alertOnEnter: boolean;
+    alertOnExit: boolean;
+    alarmOnBreach: boolean;
+    isActive: boolean;
     synced: boolean;
     vehicleIds: number[];
-    vehicles: VehicleOption[];
+    vehicleRules: Record<string, string>;
+    vehicles: AssignedVehicle[];
+};
+
+type GeofenceEventRow = {
+    id: number;
+    vehicleId: number;
+    vehicleLabel: string;
+    geofenceId: number | null;
+    geofenceName: string | null;
+    alarmType: 'geofenceBreach' | 'geofenceEnter' | 'geofenceExit' | string;
+    description: string | null;
+    severity: number;
+    isBreach: boolean;
+    latitude: number | null;
+    longitude: number | null;
+    gpsTime: string | null;
+    acknowledgedAt: string | null;
 };
 
 type DrawnShape = {
@@ -52,9 +82,24 @@ type DrawnShape = {
 const PRESET_COLORS = ['#2f6f4f', '#2563eb', '#d97706', '#dc2626', '#7c3aed', '#0891b2'];
 const LAGOS_CENTER: [number, number] = [6.5244, 3.3792];
 
-// The whole Leaflet stack (react-leaflet, raw leaflet, leaflet-draw) touches
-// `window` at import time, breaking Inertia's SSR pass — loaded dynamically
-// in an effect, same approach as the Live Tracking page.
+const RULE_META: Record<RuleType, { label: string; hint: string; badgeClass: string }> = {
+    authorized: {
+        label: 'Authorized Zone',
+        hint: 'Breach alarm triggers if vehicle EXITS this boundary.',
+        badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300',
+    },
+    restricted: {
+        label: 'Restricted Zone',
+        hint: 'Breach alarm triggers if vehicle ENTERS this boundary.',
+        badgeClass: 'bg-red-100 text-red-800 border-red-200 dark:bg-red-950/60 dark:text-red-300',
+    },
+    monitor: {
+        label: 'Monitor Only',
+        hint: 'Logs entry and exit alerts without triggering a breach alarm.',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300',
+    },
+};
+
 type LeafletBag = {
     L: typeof LeafletNamespace;
     MapContainer: typeof MapContainerT;
@@ -66,30 +111,11 @@ type LeafletBag = {
     useMap: typeof useMapT;
 };
 
-/**
- * Wires leaflet-draw imperatively (no React wrapper — react-leaflet-draw
- * predates react-leaflet v5 and its compatibility is unconfirmed) onto the
- * map instance: adds the draw toolbar, and forwards each finished shape's
- * geometry up rather than keeping the raw drawn layer around, since the
- * saved geofence re-renders as a normal Circle/Polygon once the create
- * dialog succeeds.
- */
 function DrawControl({ leaflet, onCreated }: { leaflet: LeafletBag; onCreated: (shape: DrawnShape) => void }) {
     const map = leaflet.useMap();
 
     useEffect(() => {
-        // leaflet-draw patches the global Leaflet namespace at runtime (via
-        // the side-effect import in the page's loading effect) with
-        // Control.Draw / Draw.Event, which @types/leaflet-draw's ambient
-        // augmentation may or may not pick up in a dynamic-import setup —
-        // loosely typed here rather than depending on that.
         const draw = leaflet.L as any;
-
-        // leaflet-draw is an unmaintained legacy plugin that's already
-        // surfaced two separate integration quirks (a missing global, a
-        // z-index conflict) — if it throws here for some other reason,
-        // the map should still render without the draw toolbar rather
-        // than taking the whole page down with it.
         let drawnItems: any;
         let control: any;
         let handleCreated: ((e: any) => void) | null = null;
@@ -136,17 +162,9 @@ function DrawControl({ leaflet, onCreated }: { leaflet: LeafletBag; onCreated: (
         }
 
         return () => {
-            if (handleCreated) {
-                map.off(draw.Draw.Event.CREATED, handleCreated);
-            }
-
-            if (control) {
-                map.removeControl(control);
-            }
-
-            if (drawnItems) {
-                map.removeLayer(drawnItems);
-            }
+            if (handleCreated) map.off(draw.Draw.Event.CREATED, handleCreated);
+            if (control) map.removeControl(control);
+            if (drawnItems) map.removeLayer(drawnItems);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -170,26 +188,104 @@ function ColorSwatches({ value, onChange }: { value: string; onChange: (color: s
     );
 }
 
+function RuleSettingsFields({
+    ruleType,
+    alertOnEnter,
+    alertOnExit,
+    alarmOnBreach,
+    isActive,
+    onChange,
+}: {
+    ruleType: RuleType;
+    alertOnEnter: boolean;
+    alertOnExit: boolean;
+    alarmOnBreach: boolean;
+    isActive: boolean;
+    onChange: (patch: Partial<{ rule_type: RuleType; alert_on_enter: boolean; alert_on_exit: boolean; alarm_on_breach: boolean; is_active: boolean }>) => void;
+}) {
+    return (
+        <div className="space-y-3 rounded-md border bg-muted/20 p-3">
+            <div className="grid gap-1.5">
+                <Label>Zone Rule</Label>
+                <select
+                    value={ruleType}
+                    onChange={(e) => onChange({ rule_type: e.target.value as RuleType })}
+                    className="rounded-md border bg-background px-3 py-2 text-sm"
+                >
+                    <option value="authorized">Authorized Zone — Breach on Exit</option>
+                    <option value="restricted">Restricted / No-Go Zone — Breach on Entry</option>
+                    <option value="monitor">Monitor Only — Entry &amp; Exit Alerts</option>
+                </select>
+                <p className="text-xs text-muted-foreground">{RULE_META[ruleType].hint}</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1 text-sm">
+                <label className="flex items-center gap-2">
+                    <Checkbox checked={alertOnEnter} onCheckedChange={(v) => onChange({ alert_on_enter: Boolean(v) })} />
+                    Alert on Entry
+                </label>
+                <label className="flex items-center gap-2">
+                    <Checkbox checked={alertOnExit} onCheckedChange={(v) => onChange({ alert_on_exit: Boolean(v) })} />
+                    Alert on Exit
+                </label>
+                <label className="flex items-center gap-2">
+                    <Checkbox
+                        checked={alarmOnBreach}
+                        disabled={ruleType === 'monitor'}
+                        onCheckedChange={(v) => onChange({ alarm_on_breach: Boolean(v) })}
+                    />
+                    <span className={ruleType === 'monitor' ? 'text-muted-foreground' : ''}>Alarm on Breach</span>
+                </label>
+                <label className="flex items-center gap-2">
+                    <Checkbox checked={isActive} onCheckedChange={(v) => onChange({ is_active: Boolean(v) })} />
+                    Active
+                </label>
+            </div>
+        </div>
+    );
+}
+
 function VehicleChecklist({
     vehicleOptions,
     selected,
+    vehicleRules,
     onToggle,
+    onRuleChange,
 }: {
     vehicleOptions: VehicleOption[];
     selected: number[];
+    vehicleRules: Record<string, string>;
     onToggle: (id: number) => void;
+    onRuleChange: (id: number, rule: string) => void;
 }) {
     return (
-        <div className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-3">
+        <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
             {vehicleOptions.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No vehicles yet.</p>
             ) : (
-                vehicleOptions.map((vehicle) => (
-                    <label key={vehicle.id} className="flex items-center gap-2 text-sm">
-                        <Checkbox checked={selected.includes(vehicle.id)} onCheckedChange={() => onToggle(vehicle.id)} />
-                        {vehicle.label}
-                    </label>
-                ))
+                vehicleOptions.map((vehicle) => {
+                    const isChecked = selected.includes(vehicle.id);
+                    return (
+                        <div key={vehicle.id} className="flex items-center justify-between gap-2 text-sm">
+                            <label className="flex items-center gap-2">
+                                <Checkbox checked={isChecked} onCheckedChange={() => onToggle(vehicle.id)} />
+                                <span>{vehicle.label}</span>
+                            </label>
+                            {isChecked ? (
+                                <select
+                                    value={vehicleRules[String(vehicle.id)] ?? ''}
+                                    onChange={(e) => onRuleChange(vehicle.id, e.target.value)}
+                                    className="rounded border bg-background px-2 py-1 text-xs"
+                                >
+                                    <option value="">Default zone rule</option>
+                                    <option value="authorized">Authorized (Exit = Breach)</option>
+                                    <option value="restricted">Restricted (Entry = Breach)</option>
+                                    <option value="monitor">Monitor Only</option>
+                                </select>
+                            ) : null}
+                        </div>
+                    );
+                })
             )}
         </div>
     );
@@ -208,11 +304,17 @@ function CreateGeofenceDialog({
         name: '',
         shape: 'circle' as 'circle' | 'polygon',
         color: PRESET_COLORS[0],
+        rule_type: 'authorized' as RuleType,
+        alert_on_enter: true,
+        alert_on_exit: true,
+        alarm_on_breach: true,
+        is_active: true,
         center_latitude: null as number | null,
         center_longitude: null as number | null,
         radius_meters: null as number | null,
         polygon: null as [number, number][] | null,
         vehicle_ids: [] as number[],
+        vehicle_rules: {} as Record<string, string>,
     });
 
     useEffect(() => {
@@ -256,14 +358,29 @@ function CreateGeofenceDialog({
                         {errors.name ? <p className="text-xs text-destructive">{errors.name}</p> : null}
                     </div>
 
+                    <RuleSettingsFields
+                        ruleType={data.rule_type}
+                        alertOnEnter={data.alert_on_enter}
+                        alertOnExit={data.alert_on_exit}
+                        alarmOnBreach={data.alarm_on_breach}
+                        isActive={data.is_active}
+                        onChange={(patch) => setData((prev) => ({ ...prev, ...patch }))}
+                    />
+
                     <div className="grid gap-2">
                         <Label>Color</Label>
                         <ColorSwatches value={data.color} onChange={(color) => setData('color', color)} />
                     </div>
 
                     <div className="grid gap-2">
-                        <Label>Assign to vehicles</Label>
-                        <VehicleChecklist vehicleOptions={vehicleOptions} selected={data.vehicle_ids} onToggle={toggleVehicle} />
+                        <Label>Assign to vehicles (optional per-vehicle rule override)</Label>
+                        <VehicleChecklist
+                            vehicleOptions={vehicleOptions}
+                            selected={data.vehicle_ids}
+                            vehicleRules={data.vehicle_rules}
+                            onToggle={toggleVehicle}
+                            onRuleChange={(id, rule) => setData('vehicle_rules', { ...data.vehicle_rules, [String(id)]: rule })}
+                        />
                     </div>
 
                     <DialogFooter>
@@ -294,11 +411,17 @@ function EditGeofenceDialog({
         name: geofence?.name ?? '',
         shape: geofence?.shape ?? ('circle' as 'circle' | 'polygon'),
         color: geofence?.color ?? PRESET_COLORS[0],
+        rule_type: geofence?.ruleType ?? ('authorized' as RuleType),
+        alert_on_enter: geofence?.alertOnEnter ?? true,
+        alert_on_exit: geofence?.alertOnExit ?? true,
+        alarm_on_breach: geofence?.alarmOnBreach ?? true,
+        is_active: geofence?.isActive ?? true,
         center_latitude: geofence?.centerLatitude ?? null,
         center_longitude: geofence?.centerLongitude ?? null,
         radius_meters: geofence?.radiusMeters ?? null,
         polygon: geofence?.polygon ?? null,
         vehicle_ids: geofence?.vehicleIds ?? ([] as number[]),
+        vehicle_rules: geofence?.vehicleRules ?? ({} as Record<string, string>),
     });
 
     useEffect(() => {
@@ -307,11 +430,17 @@ function EditGeofenceDialog({
                 name: geofence.name,
                 shape: geofence.shape,
                 color: geofence.color ?? PRESET_COLORS[0],
+                rule_type: geofence.ruleType,
+                alert_on_enter: geofence.alertOnEnter,
+                alert_on_exit: geofence.alertOnExit,
+                alarm_on_breach: geofence.alarmOnBreach,
+                is_active: geofence.isActive,
                 center_latitude: geofence.centerLatitude,
                 center_longitude: geofence.centerLongitude,
                 radius_meters: geofence.radiusMeters,
                 polygon: geofence.polygon,
                 vehicle_ids: geofence.vehicleIds,
+                vehicle_rules: geofence.vehicleRules ?? {},
             };
             setDefaults(values);
             setData(values);
@@ -325,10 +454,7 @@ function EditGeofenceDialog({
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
-
-        if (!geofence) {
-            return;
-        }
+        if (!geofence) return;
 
         patch(`/geofences/${geofence.id}`, {
             onSuccess: () => {
@@ -351,6 +477,15 @@ function EditGeofenceDialog({
                         {errors.name ? <p className="text-xs text-destructive">{errors.name}</p> : null}
                     </div>
 
+                    <RuleSettingsFields
+                        ruleType={data.rule_type}
+                        alertOnEnter={data.alert_on_enter}
+                        alertOnExit={data.alert_on_exit}
+                        alarmOnBreach={data.alarm_on_breach}
+                        isActive={data.is_active}
+                        onChange={(patch) => setData((prev) => ({ ...prev, ...patch }))}
+                    />
+
                     <div className="grid gap-2">
                         <Label>Color</Label>
                         <ColorSwatches value={data.color} onChange={(color) => setData('color', color)} />
@@ -358,7 +493,13 @@ function EditGeofenceDialog({
 
                     <div className="grid gap-2">
                         <Label>Assign to vehicles</Label>
-                        <VehicleChecklist vehicleOptions={vehicleOptions} selected={data.vehicle_ids} onToggle={toggleVehicle} />
+                        <VehicleChecklist
+                            vehicleOptions={vehicleOptions}
+                            selected={data.vehicle_ids}
+                            vehicleRules={data.vehicle_rules}
+                            onToggle={toggleVehicle}
+                            onRuleChange={(id, rule) => setData('vehicle_rules', { ...data.vehicle_rules, [String(id)]: rule })}
+                        />
                     </div>
 
                     <p className="text-xs text-muted-foreground">To change the shape itself, delete this geofence and draw a new one.</p>
@@ -380,28 +521,12 @@ function EditGeofenceDialog({
 
 type ReferenceVehicle = { id: number; label: string; latitude: number; longitude: number };
 
-// Loaded once per browser session, not once per mount. leaflet-draw
-// registers a Leaflet map-level init hook the first (and only) time its
-// module body runs, which then fires again for every subsequent `new
-// L.Map()` — including one created after navigating away from this page
-// and back via Inertia's client-side routing, without a full reload. A
-// per-mount effect re-running this whole sequence was the likely source
-// of that inconsistency; a single shared promise guarantees the
-// window.L assignment and leaflet-draw's patching only ever happen once.
 let leafletBagPromise: Promise<LeafletBag> | null = null;
 
 function loadLeafletBag(): Promise<LeafletBag> {
     leafletBagPromise ??= (async () => {
         const leafletModule = await import('leaflet');
-
-        // leaflet-draw is a legacy UMD plugin: it expects a global `L` to
-        // already exist and patches Control.Draw/Draw.Event onto it
-        // directly, rather than importing leaflet itself as an ES module.
-        // Vite's bundling doesn't provide that global for a dynamic
-        // import, so it's set explicitly before leaflet-draw's module
-        // body runs — otherwise it throws "L is not defined".
         (window as unknown as { L: typeof leafletModule }).L = leafletModule;
-
         await import('leaflet-draw');
         const reactLeafletModule = await import('react-leaflet');
 
@@ -420,23 +545,29 @@ function loadLeafletBag(): Promise<LeafletBag> {
     return leafletBagPromise;
 }
 
-export default function GeofencingIndex({ geofences, vehicleOptions }: { geofences: GeofenceRow[]; vehicleOptions: VehicleOption[] }) {
+export default function GeofencingIndex({
+    geofences,
+    recentEvents = [],
+    vehicleOptions,
+}: {
+    geofences: GeofenceRow[];
+    recentEvents?: GeofenceEventRow[];
+    vehicleOptions: VehicleOption[];
+}) {
     const [leaflet, setLeaflet] = useState<LeafletBag | null>(null);
     const [drawnShape, setDrawnShape] = useState<DrawnShape | null>(null);
     const [editing, setEditing] = useState<GeofenceRow | null>(null);
     const [deleting, setDeleting] = useState<GeofenceRow | null>(null);
     const [deleteInFlight, setDeleteInFlight] = useState(false);
+    const [selectedVehicleFilter, setSelectedVehicleFilter] = useState<string>('');
+    const [acknowledgingId, setAcknowledgingId] = useState<number | null>(null);
     const [referenceVehicles, setReferenceVehicles] = useState<ReferenceVehicle[]>([]);
 
     useEffect(() => {
         let cancelled = false;
-
         loadLeafletBag().then((bag) => {
-            if (!cancelled) {
-                setLeaflet(bag);
-            }
+            if (!cancelled) setLeaflet(bag);
         });
-
         return () => {
             cancelled = true;
         };
@@ -461,19 +592,23 @@ export default function GeofencingIndex({ geofences, vehicleOptions }: { geofenc
                     );
                 },
             )
-            .catch(() => {
-                // Reference layer is a nice-to-have while drawing — a fetch
-                // failure just means an empty layer, not a page-level error.
-            });
+            .catch(() => {});
     }, []);
+
+    const filteredGeofences = selectedVehicleFilter
+        ? geofences.filter((g) => g.vehicleIds.includes(Number(selectedVehicleFilter)))
+        : geofences;
+
+    const filteredEvents = selectedVehicleFilter
+        ? recentEvents.filter((e) => e.vehicleId === Number(selectedVehicleFilter))
+        : recentEvents;
+
+    const activeBreachesCount = filteredEvents.filter((e) => e.isBreach && !e.acknowledgedAt).length;
 
     const center: [number, number] = referenceVehicles.length > 0 ? [referenceVehicles[0].latitude, referenceVehicles[0].longitude] : LAGOS_CENTER;
 
     const confirmDelete = () => {
-        if (!deleting) {
-            return;
-        }
-
+        if (!deleting) return;
         setDeleteInFlight(true);
         router.delete(`/geofences/${deleting.id}`, {
             onFinish: () => {
@@ -483,17 +618,59 @@ export default function GeofencingIndex({ geofences, vehicleOptions }: { geofenc
         });
     };
 
+    const acknowledgeEvent = (eventId: number) => {
+        setAcknowledgingId(eventId);
+        router.patch(
+            `/alarms/${eventId}/clear`,
+            {},
+            {
+                preserveScroll: true,
+                onFinish: () => setAcknowledgingId(null),
+            },
+        );
+    };
+
     return (
         <CompanyLayout title="Geofencing">
             <Head title="Geofencing" />
 
-            <div className="flex h-[calc(100vh-13rem)] min-h-[420px] flex-col gap-4">
-                <div className="flex items-center justify-between">
-                    <p className="text-sm text-muted-foreground">Draw a circle or polygon on the map, then assign it to one or more vehicles.</p>
-                    <span className="text-xs text-muted-foreground">{geofences.length} geofence(s)</span>
+            <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-sm text-muted-foreground">
+                        Draw a circle or polygon on the map, assign vehicles, and configure entry/exit alerts or breach alarms.
+                    </p>
+                    <div className="flex items-center gap-3">
+                        <select
+                            value={selectedVehicleFilter}
+                            onChange={(e) => setSelectedVehicleFilter(e.target.value)}
+                            className="rounded-md border bg-background px-3 py-1.5 text-sm"
+                        >
+                            <option value="">All vehicles</option>
+                            {vehicleOptions.map((v) => (
+                                <option key={v.id} value={String(v.id)}>
+                                    {v.label}
+                                </option>
+                            ))}
+                        </select>
+                        <span className="text-xs text-muted-foreground">{filteredGeofences.length} geofence(s)</span>
+                    </div>
                 </div>
 
-                <Card className="min-h-[320px] flex-1 overflow-hidden p-0">
+                {activeBreachesCount > 0 ? (
+                    <div className="flex items-center justify-between rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
+                        <div className="flex items-center gap-2 font-medium">
+                            <ShieldAlert className="size-4" />
+                            <span>
+                                {activeBreachesCount} unacknowledged geofence breach alarm{activeBreachesCount === 1 ? '' : 's'}
+                            </span>
+                        </div>
+                        <a href="#geofence-events" className="text-xs font-semibold underline underline-offset-4">
+                            Review breaches
+                        </a>
+                    </div>
+                ) : null}
+
+                <Card className="h-[460px] overflow-hidden p-0">
                     {leaflet ? (
                         <leaflet.MapContainer center={center} zoom={12} scrollWheelZoom className="h-full w-full">
                             <leaflet.TileLayer
@@ -507,31 +684,43 @@ export default function GeofencingIndex({ geofences, vehicleOptions }: { geofenc
                                     key={vehicle.id}
                                     center={[vehicle.latitude, vehicle.longitude]}
                                     radius={5}
-                                    pathOptions={{ color: '#ffffff', weight: 1, fillColor: '#9ca3af', fillOpacity: 1 }}
+                                    pathOptions={{ color: '#ffffff', weight: 1, fillColor: '#2563eb', fillOpacity: 1 }}
                                 >
                                     <leaflet.Popup>{vehicle.label}</leaflet.Popup>
                                 </leaflet.CircleMarker>
                             ))}
 
-                            {geofences.map((geofence) =>
+                            {filteredGeofences.map((geofence) =>
                                 geofence.shape === 'circle' && geofence.centerLatitude !== null && geofence.centerLongitude !== null ? (
                                     <leaflet.Circle
                                         key={geofence.id}
                                         center={[geofence.centerLatitude, geofence.centerLongitude]}
                                         radius={geofence.radiusMeters ?? 0}
-                                        pathOptions={{ color: geofence.color ?? PRESET_COLORS[0], fillOpacity: 0.15 }}
+                                        pathOptions={{
+                                            color: geofence.color ?? PRESET_COLORS[0],
+                                            fillOpacity: geofence.isActive ? 0.15 : 0.05,
+                                            dashArray: geofence.isActive ? undefined : '6 6',
+                                        }}
                                         eventHandlers={{ click: () => setEditing(geofence) }}
                                     >
-                                        <leaflet.Popup>{geofence.name}</leaflet.Popup>
+                                        <leaflet.Popup>
+                                            {geofence.name} ({RULE_META[geofence.ruleType].label})
+                                        </leaflet.Popup>
                                     </leaflet.Circle>
                                 ) : geofence.polygon ? (
                                     <leaflet.Polygon
                                         key={geofence.id}
                                         positions={geofence.polygon}
-                                        pathOptions={{ color: geofence.color ?? PRESET_COLORS[0], fillOpacity: 0.15 }}
+                                        pathOptions={{
+                                            color: geofence.color ?? PRESET_COLORS[0],
+                                            fillOpacity: geofence.isActive ? 0.15 : 0.05,
+                                            dashArray: geofence.isActive ? undefined : '6 6',
+                                        }}
                                         eventHandlers={{ click: () => setEditing(geofence) }}
                                     >
-                                        <leaflet.Popup>{geofence.name}</leaflet.Popup>
+                                        <leaflet.Popup>
+                                            {geofence.name} ({RULE_META[geofence.ruleType].label})
+                                        </leaflet.Popup>
                                     </leaflet.Polygon>
                                 ) : null,
                             )}
@@ -546,35 +735,61 @@ export default function GeofencingIndex({ geofences, vehicleOptions }: { geofenc
                         <table className="w-full text-sm">
                             <thead className="border-b bg-muted/40 text-left text-xs tracking-wide text-muted-foreground uppercase">
                                 <tr>
-                                    <th className="px-6 py-3 font-medium">Name</th>
-                                    <th className="px-6 py-3 font-medium">Shape</th>
-                                    <th className="px-6 py-3 font-medium">Vehicles</th>
-                                    <th className="px-6 py-3 font-medium">Synced</th>
-                                    <th className="px-6 py-3 font-medium"></th>
+                                    <th className="px-5 py-3 font-medium">Name</th>
+                                    <th className="px-5 py-3 font-medium">Rule &amp; Alerts</th>
+                                    <th className="px-5 py-3 font-medium">Vehicles</th>
+                                    <th className="px-5 py-3 font-medium">Status</th>
+                                    <th className="px-5 py-3 font-medium"></th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-border">
-                                {geofences.map((geofence) => (
+                                {filteredGeofences.map((geofence) => (
                                     <tr key={geofence.id} className="hover:bg-muted/40">
-                                        <td className="px-6 py-3 font-medium text-foreground">
+                                        <td className="px-5 py-3 font-medium text-foreground">
                                             <span
                                                 className="mr-2 inline-block size-2 rounded-full align-middle"
                                                 style={{ backgroundColor: geofence.color ?? PRESET_COLORS[0] }}
                                             />
                                             {geofence.name}
+                                            <div className="text-xs font-normal text-muted-foreground capitalize">{geofence.shape}</div>
                                         </td>
-                                        <td className="px-6 py-3 text-muted-foreground capitalize">{geofence.shape}</td>
-                                        <td className="px-6 py-3 text-muted-foreground">
-                                            {geofence.vehicles.length === 0 ? '—' : geofence.vehicles.map((v) => v.label).join(', ')}
+                                        <td className="px-5 py-3">
+                                            <span
+                                                className={cn(
+                                                    'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium',
+                                                    RULE_META[geofence.ruleType].badgeClass,
+                                                )}
+                                            >
+                                                {RULE_META[geofence.ruleType].label}
+                                            </span>
+                                            <div className="mt-1 text-xs text-muted-foreground">
+                                                {[
+                                                    geofence.alertOnEnter ? 'Entry' : null,
+                                                    geofence.alertOnExit ? 'Exit' : null,
+                                                    geofence.ruleType !== 'monitor' && geofence.alarmOnBreach ? 'Breach Alarm' : null,
+                                                ]
+                                                    .filter(Boolean)
+                                                    .join(' • ') || 'Muted'}
+                                            </div>
                                         </td>
-                                        <td className="px-6 py-3">
-                                            {geofence.synced ? (
-                                                <Badge className="border-transparent bg-brand-green/15 text-brand-green">Synced</Badge>
-                                            ) : (
-                                                <Badge variant="outline">Pending</Badge>
-                                            )}
+                                        <td className="px-5 py-3 text-muted-foreground">
+                                            {geofence.vehicles.length === 0
+                                                ? '—'
+                                                : geofence.vehicles
+                                                      .map((v) => (v.ruleType ? `${v.label} (${v.ruleType})` : v.label))
+                                                      .join(', ')}
                                         </td>
-                                        <td className="px-6 py-3 text-right">
+                                        <td className="px-5 py-3">
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {geofence.synced ? (
+                                                    <Badge className="border-transparent bg-brand-green/15 text-brand-green">Synced</Badge>
+                                                ) : (
+                                                    <Badge variant="outline">Pending</Badge>
+                                                )}
+                                                {!geofence.isActive ? <Badge variant="secondary">Paused</Badge> : null}
+                                            </div>
+                                        </td>
+                                        <td className="px-5 py-3 text-right">
                                             <div className="flex justify-end gap-2">
                                                 <Button size="sm" variant="outline" onClick={() => setEditing(geofence)}>
                                                     Edit
@@ -587,10 +802,71 @@ export default function GeofencingIndex({ geofences, vehicleOptions }: { geofenc
                                     </tr>
                                 ))}
 
-                                {geofences.length === 0 ? (
+                                {filteredGeofences.length === 0 ? (
                                     <tr>
                                         <td colSpan={5} className="px-6 py-10 text-center text-muted-foreground">
-                                            No geofences yet. Draw one on the map above to get started.
+                                            No geofences match this filter. Draw one on the map above to get started.
+                                        </td>
+                                    </tr>
+                                ) : null}
+                            </tbody>
+                        </table>
+                    </div>
+                </Card>
+
+                <Card id="geofence-events" className="overflow-hidden py-0">
+                    <div className="border-b px-5 py-3">
+                        <h3 className="text-sm font-semibold text-foreground">Recent Geofence Alerts &amp; Breaches</h3>
+                    </div>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                            <thead className="border-b bg-muted/40 text-left text-xs tracking-wide text-muted-foreground uppercase">
+                                <tr>
+                                    <th className="px-5 py-3 font-medium">Vehicle</th>
+                                    <th className="px-5 py-3 font-medium">Type</th>
+                                    <th className="px-5 py-3 font-medium">Details</th>
+                                    <th className="px-5 py-3 font-medium">Time</th>
+                                    <th className="px-5 py-3 text-right font-medium">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border">
+                                {filteredEvents.map((ev) => (
+                                    <tr key={ev.id} className={ev.isBreach && !ev.acknowledgedAt ? 'bg-red-50/50 dark:bg-red-950/20' : ''}>
+                                        <td className="px-5 py-3 font-medium whitespace-nowrap">{ev.vehicleLabel}</td>
+                                        <td className="px-5 py-3 whitespace-nowrap">
+                                            {ev.alarmType === 'geofenceBreach' ? (
+                                                <Badge variant="destructive">Geofence Breach</Badge>
+                                            ) : ev.alarmType === 'geofenceExit' ? (
+                                                <Badge variant="secondary">Geofence Exit</Badge>
+                                            ) : (
+                                                <Badge variant="outline">Geofence Enter</Badge>
+                                            )}
+                                        </td>
+                                        <td className="px-5 py-3 text-muted-foreground">{ev.description ?? '—'}</td>
+                                        <td className="px-5 py-3 text-xs whitespace-nowrap text-muted-foreground">
+                                            {ev.gpsTime ? new Date(ev.gpsTime).toLocaleString() : '—'}
+                                        </td>
+                                        <td className="px-5 py-3 text-right whitespace-nowrap">
+                                            {ev.acknowledgedAt ? (
+                                                <span className="text-xs text-muted-foreground">Acknowledged</span>
+                                            ) : (
+                                                <Button
+                                                    size="sm"
+                                                    variant={ev.isBreach ? 'destructive' : 'outline'}
+                                                    loading={acknowledgingId === ev.id}
+                                                    onClick={() => acknowledgeEvent(ev.id)}
+                                                >
+                                                    Acknowledge
+                                                </Button>
+                                            )}
+                                        </td>
+                                    </tr>
+                                ))}
+
+                                {filteredEvents.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={5} className="px-6 py-8 text-center text-muted-foreground">
+                                            No geofence entry, exit, or breach events recorded yet.
                                         </td>
                                     </tr>
                                 ) : null}

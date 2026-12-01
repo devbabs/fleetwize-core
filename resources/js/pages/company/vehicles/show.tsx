@@ -56,7 +56,10 @@ type VehicleEvent = {
     id: number;
     eventType: string;
     alarm: string | null;
+    severity?: number | null;
+    isBreach?: boolean;
     logTime: string | null;
+    acknowledgedAt?: string | null;
     attributes: Record<string, unknown>;
 };
 
@@ -352,6 +355,15 @@ const eventTypeLabels: Record<string, string> = {
     geofenceExit: 'Geofence Exit',
     maintenance: 'Maintenance',
 };
+
+const ROUTINE_EVENT_TYPES = new Set([
+    'ignitionOn',
+    'ignitionOff',
+    'deviceMoving',
+    'deviceStopped',
+    'deviceOnline',
+    'queuedCommandSent',
+]);
 
 function eventSeverityBadge(severity: AlarmDefinition['severity'], label: string) {
     if (severity === 'critical') {

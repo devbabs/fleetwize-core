@@ -20,50 +20,133 @@ class DashboardController extends Controller
     {
         $company = $this->currentCompany($request);
 
-        $vehicleIds = $company->vehicles()->pluck('id');
+        $vehicles = $company->vehicles()
+            ->with([
+                'trackerState',
+                'maintenanceSchedules' => fn ($query) => $query->where('active', true),
+                'maintenanceRecords' => fn ($query) => $query->latest('maintained_at'),
+            ])
+            ->get();
+
+        $vehicleIds = $vehicles->pluck('id');
         $totalVehicles = $vehicleIds->count();
 
-        // Reported within the last 5 minutes (Online umbrella: Moving + Online - Idle)
+        // Fleet live status counts
         $onlineCount = $vehicleIds->isEmpty() ? 0 : VehicleTrackerState::query()
             ->whereIn('vehicle_id', $vehicleIds)
             ->where('reported_at', '>=', now()->subMinutes(5))
             ->count();
 
-        // Moving: Reported within last 5 minutes AND speed > 5
         $movingCount = $vehicleIds->isEmpty() ? 0 : VehicleTrackerState::query()
             ->whereIn('vehicle_id', $vehicleIds)
             ->where('reported_at', '>=', now()->subMinutes(5))
             ->where('speed', '>', 5)
             ->count();
 
-        // Online - Idle: Reported within last 5 minutes AND speed <= 5 (or null)
         $onlineIdleCount = max($onlineCount - $movingCount, 0);
 
-        // Idle (Stale): Reported between 1 hour ago and 5 minutes ago
         $idleCount = $vehicleIds->isEmpty() ? 0 : VehicleTrackerState::query()
             ->whereIn('vehicle_id', $vehicleIds)
             ->where('reported_at', '>=', now()->subHour())
             ->where('reported_at', '<', now()->subMinutes(5))
             ->count();
 
-        // Offline: Reported > 1 hour ago or no tracker state at all
         $offlineCount = max($totalVehicles - $onlineCount - $idleCount, 0);
 
-        $openFaultsCount = VehicleFault::query()
+        // Routine telemetry events that should NOT count as actionable alerts
+        $routineEventTypes = [
+            'ignitionOn',
+            'ignitionOff',
+            'deviceMoving',
+            'deviceStopped',
+            'deviceOnline',
+            'queuedCommandSent',
+        ];
+
+        $eventLabels = [
+            'deviceOverspeed' => 'Overspeeding',
+            'geofenceBreach' => 'Geofence Breach',
+            'geofenceEnter' => 'Geofence Enter',
+            'geofenceExit' => 'Geofence Exit',
+            'maintenance' => 'Maintenance Due',
+            'alarm' => 'Tracker Alarm',
+        ];
+
+        // 1. Open Alerts (OBD Faults + Non-routine Tracker Events)
+        $openFaultsCount = $vehicleIds->isEmpty() ? 0 : VehicleFault::query()
             ->whereIn('vehicle_id', $vehicleIds)
             ->whereNull('cleared_at')
             ->count();
 
-        $faultsTodayCount = VehicleFault::query()
+        $openEventsCount = $vehicleIds->isEmpty() ? 0 : VehicleEvent::query()
+            ->whereIn('vehicle_id', $vehicleIds)
+            ->whereNull('acknowledged_at')
+            ->whereNotIn('event_type', $routineEventTypes)
+            ->count();
+
+        $openAlertsCount = $openFaultsCount + $openEventsCount;
+
+        $faultsTodayCount = $vehicleIds->isEmpty() ? 0 : VehicleFault::query()
             ->whereIn('vehicle_id', $vehicleIds)
             ->whereDate('log_time', today())
             ->count();
 
-        $upcomingServiceCount = VehicleServiceEntry::query()
-            ->where('company_id', $company->id)
-            ->whereBetween('starts_at', [now(), now()->addDays(30)])
+        $eventsTodayCount = $vehicleIds->isEmpty() ? 0 : VehicleEvent::query()
+            ->whereIn('vehicle_id', $vehicleIds)
+            ->whereNotIn('event_type', $routineEventTypes)
+            ->whereDate('log_time', today())
             ->count();
 
+        $alertsTodayCount = $faultsTodayCount + $eventsTodayCount;
+
+        // 2. Upcoming & Overdue Maintenance (Dynamic Schedule Engine)
+        $overdueServiceCount = 0;
+        $dueSoonServiceCount = 0;
+
+        foreach ($vehicles as $vehicle) {
+            $currentOdometer = $vehicle->trackerState?->odometer ?? $vehicle->mileage;
+
+            foreach ($vehicle->maintenanceSchedules as $schedule) {
+                $latestRecord = $vehicle->maintenanceRecords
+                    ->where('maintenance_schedule_id', $schedule->id)
+                    ->sortByDesc('maintained_at')
+                    ->first();
+
+                $lastOdometer = $latestRecord?->odometer_km ?? $schedule->baseline_odometer_km;
+                $lastMaintainedAt = $latestRecord?->maintained_at ?? $schedule->baseline_started_at;
+
+                $remainingKm = null;
+                if ($schedule->distance_interval_km !== null && $currentOdometer !== null && $lastOdometer !== null) {
+                    $distanceSinceService = max(0, (int) round($currentOdometer - $lastOdometer));
+                    $remainingKm = (int) ($schedule->distance_interval_km - $distanceSinceService);
+                }
+
+                $daysRemaining = null;
+                if ($schedule->time_interval_days !== null && $lastMaintainedAt !== null) {
+                    $nextServiceDate = $lastMaintainedAt->copy()->addDays($schedule->time_interval_days);
+                    $daysRemaining = (int) now()->diffInDays($nextServiceDate, false);
+                }
+
+                $isOverdue = ($remainingKm !== null && $remainingKm <= 0)
+                    || ($daysRemaining !== null && $daysRemaining <= 0);
+
+                if ($isOverdue) {
+                    $overdueServiceCount++;
+                    continue;
+                }
+
+                $isDueSoon = ($remainingKm !== null && $remainingKm <= 500)
+                    || ($daysRemaining !== null && $daysRemaining <= 14);
+
+                if ($isDueSoon) {
+                    $dueSoonServiceCount++;
+                }
+            }
+        }
+
+        $upcomingServiceTotal = $overdueServiceCount + $dueSoonServiceCount;
+
+        // 3. Category Breakdown
         $categoryBreakdown = DB::table('vehicles')
             ->where('company_id', $company->id)
             ->whereNull('deleted_at')
@@ -73,24 +156,38 @@ class DashboardController extends Controller
             ->get()
             ->map(fn ($row) => ['category' => $row->category, 'count' => (int) $row->count]);
 
-        $faultsByDay = VehicleFault::query()
+        // 4. Alerts — Last 7 Days (Faults + Non-routine Events)
+        $sevenDaysAgo = now()->subDays(6)->startOfDay();
+
+        $faultsByDay = $vehicleIds->isEmpty() ? collect() : VehicleFault::query()
             ->whereIn('vehicle_id', $vehicleIds)
-            ->where('log_time', '>=', now()->subDays(6)->startOfDay())
+            ->where('log_time', '>=', $sevenDaysAgo)
             ->whereNotNull('log_time')
             ->get(['log_time'])
-            ->groupBy(fn (VehicleFault $fault) => $fault->log_time->format('Y-m-d'))
+            ->groupBy(fn (VehicleFault $f) => $f->log_time->format('Y-m-d'))
             ->map->count();
 
-        $faultsTrend = collect(range(6, 0))->map(function (int $daysAgo) use ($faultsByDay) {
+        $eventsByDay = $vehicleIds->isEmpty() ? collect() : VehicleEvent::query()
+            ->whereIn('vehicle_id', $vehicleIds)
+            ->whereNotIn('event_type', $routineEventTypes)
+            ->where('log_time', '>=', $sevenDaysAgo)
+            ->whereNotNull('log_time')
+            ->get(['log_time'])
+            ->groupBy(fn (VehicleEvent $e) => $e->log_time->format('Y-m-d'))
+            ->map->count();
+
+        $faultsTrend = collect(range(6, 0))->map(function (int $daysAgo) use ($faultsByDay, $eventsByDay) {
             $date = now()->subDays($daysAgo);
+            $key = $date->format('Y-m-d');
 
             return [
                 'date' => $date->format('D'),
-                'count' => $faultsByDay->get($date->format('Y-m-d'), 0),
+                'count' => (int) ($faultsByDay->get($key, 0) + $eventsByDay->get($key, 0)),
             ];
         });
 
-        $recentFaults = VehicleFault::query()
+        // 5. Active Alerts Feed (Top 6 merged Faults + Tracker Events)
+        $recentFaults = $vehicleIds->isEmpty() ? collect() : VehicleFault::query()
             ->whereIn('vehicle_id', $vehicleIds)
             ->whereNull('cleared_at')
             ->with('vehicle:id,name,license_plate,make,model')
@@ -98,13 +195,44 @@ class DashboardController extends Controller
             ->limit(6)
             ->get()
             ->map(fn (VehicleFault $fault) => [
-                'id' => $fault->id,
+                'id' => "fault-{$fault->id}",
+                'vehicleId' => $fault->vehicle_id,
                 'vehicle' => $fault->vehicle->license_plate ?? $fault->vehicle->name,
-                'code' => $fault->obd_code,
-                'meaning' => $fault->meaning,
-                'severity' => $fault->severity,
+                'title' => $fault->obd_code ?? 'OBD Fault',
+                'description' => $fault->meaning ?? 'Diagnostic fault reported.',
+                'severity' => $fault->severity ?? 2,
                 'logTime' => $fault->log_time?->toIso8601String(),
             ]);
+
+        $recentEvents = $vehicleIds->isEmpty() ? collect() : VehicleEvent::query()
+            ->whereIn('vehicle_id', $vehicleIds)
+            ->whereNull('acknowledged_at')
+            ->whereNotIn('event_type', $routineEventTypes)
+            ->with('vehicle:id,name,license_plate,make,model')
+            ->latest('log_time')
+            ->limit(6)
+            ->get()
+            ->map(function (VehicleEvent $event) use ($eventLabels) {
+                $attrs = is_array($event->attributes) ? $event->attributes : [];
+                $customMessage = ! empty($attrs['message']) ? $attrs['message'] : null;
+                $alarmKey = $event->alarm ? ucfirst(preg_replace('/(?<!^)[A-Z]/', ' $0', $event->alarm)) : null;
+
+                return [
+                    'id' => "event-{$event->id}",
+                    'vehicleId' => $event->vehicle_id,
+                    'vehicle' => $event->vehicle->license_plate ?? $event->vehicle->name,
+                    'title' => $alarmKey ?? ($eventLabels[$event->event_type] ?? $event->event_type),
+                    'description' => $customMessage ?? ($eventLabels[$event->event_type] ?? 'Tracker alert triggered.'),
+                    'severity' => $event->severity ?? (in_array($event->event_type, ['geofenceBreach', 'alarm']) ? 3 : 2),
+                    'logTime' => $event->log_time?->toIso8601String(),
+                ];
+            });
+
+        $activeAlerts = $recentFaults
+            ->concat($recentEvents)
+            ->sortByDesc('logTime')
+            ->take(6)
+            ->values();
 
         return Inertia::render('company/overview', [
             'stats' => [
@@ -114,11 +242,13 @@ class DashboardController extends Controller
                 'onlineIdleNow' => $onlineIdleCount,
                 'idleNow' => $idleCount,
                 'offlineNow' => $offlineCount,
-                'openFaults' => $openFaultsCount,
-                'faultsToday' => $faultsTodayCount,
-                'upcomingService' => $upcomingServiceCount,
+                'openAlerts' => $openAlertsCount,
+                'alertsToday' => $alertsTodayCount,
+                'upcomingService' => $upcomingServiceTotal,
+                'overdueService' => $overdueServiceCount,
+                'dueSoonService' => $dueSoonServiceCount,
             ],
-            'recentFaults' => $recentFaults,
+            'recentFaults' => $activeAlerts,
             'charts' => [
                 'fleetStatus' => [
                     ['name' => 'Moving', 'value' => $movingCount],

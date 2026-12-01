@@ -6,6 +6,8 @@ use App\Http\Controllers\Company\Concerns\ResolvesCompany;
 use App\Http\Controllers\Controller;
 use App\Models\Geofence;
 use App\Models\Vehicle;
+use App\Models\VehicleAlarm;
+use App\Services\SystemLogService;
 use App\Services\Tracking\TraccarService;
 use App\Support\GeofenceWkt;
 use Illuminate\Http\RedirectResponse;
@@ -15,7 +17,6 @@ use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use Throwable;
-use App\Services\SystemLogService;
 
 class GeofenceController extends Controller
 {
@@ -38,16 +39,52 @@ class GeofenceController extends Controller
                 'radiusMeters' => $geofence->radius_meters,
                 'polygon' => $geofence->polygon,
                 'color' => $geofence->color,
+                'ruleType' => $geofence->rule_type ?? Geofence::RULE_AUTHORIZED,
+                'alertOnEnter' => (bool) $geofence->alert_on_enter,
+                'alertOnExit' => (bool) $geofence->alert_on_exit,
+                'alarmOnBreach' => (bool) $geofence->alarm_on_breach,
+                'isActive' => (bool) $geofence->is_active,
                 'synced' => $geofence->traccar_geofence_id !== null,
-                'vehicleIds' => $geofence->vehicles->pluck('id'),
+                'vehicleIds' => $geofence->vehicles->pluck('id')->values(),
+                'vehicleRules' => $geofence->vehicles->mapWithKeys(fn (Vehicle $v) => [
+                    (string) $v->id => $v->pivot->rule_type ?? '',
+                ]),
                 'vehicles' => $geofence->vehicles->map(fn (Vehicle $vehicle) => [
                     'id' => $vehicle->id,
                     'label' => $this->vehicleLabel($vehicle),
+                    'ruleType' => $vehicle->pivot->rule_type,
                 ]),
+            ]);
+
+        $vehicleIds = $company->vehicles()->pluck('id');
+
+        $recentEvents = VehicleAlarm::query()
+            ->whereIn('vehicle_id', $vehicleIds)
+            ->whereIn('alarm_type', ['geofenceBreach', 'geofenceEnter', 'geofenceExit'])
+            ->with(['vehicle:id,license_plate,make,model', 'geofence:id,name'])
+            ->latest('gps_time')
+            ->latest('id')
+            ->limit(25)
+            ->get()
+            ->map(fn (VehicleAlarm $alarm) => [
+                'id' => $alarm->id,
+                'vehicleId' => $alarm->vehicle_id,
+                'vehicleLabel' => $alarm->vehicle ? $this->vehicleLabel($alarm->vehicle) : "Vehicle #{$alarm->vehicle_id}",
+                'geofenceId' => $alarm->geofence_id,
+                'geofenceName' => $alarm->geofence?->name,
+                'alarmType' => $alarm->alarm_type,
+                'description' => $alarm->alarm_description ?? $alarm->description,
+                'severity' => $alarm->severity(),
+                'isBreach' => $alarm->isBreach(),
+                'latitude' => $alarm->latitude ? (float) $alarm->latitude : null,
+                'longitude' => $alarm->longitude ? (float) $alarm->longitude : null,
+                'gpsTime' => $alarm->gps_time?->toIso8601String() ?? $alarm->created_at?->toIso8601String(),
+                'acknowledgedAt' => $alarm->acknowledged_at?->toIso8601String(),
             ]);
 
         return Inertia::render('company/geofencing/index', [
             'geofences' => $geofences,
+            'recentEvents' => $recentEvents,
             'vehicleOptions' => $company->vehicles()
                 ->orderBy('license_plate')
                 ->get(['id', 'license_plate', 'make', 'model'])
@@ -68,18 +105,26 @@ class GeofenceController extends Controller
         $this->fillGeofence($geofence, $validated);
         $geofence->save();
 
-        $systemLog->log(
-            event: 'geofence.created',
-            description: "Created geofence {$geofence->name}.",
-            subject: $geofence,
-            company: $company,
-            metadata: [
-                'vehicle_ids' => $validated['vehicle_ids'] ?? [],
-            ],
+        [$synced, $newlyLinkedToTraccar] = $this->syncToTraccar($geofence);
+        $this->syncVehicles(
+            $geofence,
+            $validated['vehicle_ids'] ?? [],
+            $validated['vehicle_rules'] ?? [],
+            forceRelinkAll: $newlyLinkedToTraccar,
         );
 
-        $synced = $this->syncToTraccar($geofence);
-        $this->syncVehicles($geofence, $validated['vehicle_ids'] ?? []);
+        $systemLog->log(
+            event: 'geofence.created',
+            description: "Created geofence {$geofence->name} ({$geofence->rule_type}).",
+            subject: $geofence,
+            metadata: [
+                'rule_type' => $geofence->rule_type,
+                'vehicle_ids' => $validated['vehicle_ids'] ?? [],
+                'vehicle_rules' => $validated['vehicle_rules'] ?? [],
+            ],
+            company: $company,
+            request: $request,
+        );
 
         $this->flashSyncResult($synced, 'Geofence created.');
 
@@ -92,26 +137,32 @@ class GeofenceController extends Controller
         $geofence = $company->geofences()->findOrFail((string) $request->route('geofence'));
 
         $validated = $this->validateGeofence($request, $company->id);
-
         $original = $geofence->toArray();
 
         $this->fillGeofence($geofence, $validated);
         $geofence->save();
 
+        [$synced, $newlyLinkedToTraccar] = $this->syncToTraccar($geofence);
+        $this->syncVehicles(
+            $geofence,
+            $validated['vehicle_ids'] ?? [],
+            $validated['vehicle_rules'] ?? [],
+            forceRelinkAll: $newlyLinkedToTraccar,
+        );
+
         $systemLog->log(
             event: 'geofence.updated',
             description: "Updated geofence {$geofence->name}.",
             subject: $geofence,
-            company: $company,
             metadata: [
                 'before' => $original,
                 'changes' => $geofence->getChanges(),
                 'vehicle_ids' => $validated['vehicle_ids'] ?? [],
+                'vehicle_rules' => $validated['vehicle_rules'] ?? [],
             ],
+            company: $company,
+            request: $request,
         );
-
-        $synced = $this->syncToTraccar($geofence);
-        $this->syncVehicles($geofence, $validated['vehicle_ids'] ?? []);
 
         $this->flashSyncResult($synced, 'Geofence updated.');
 
@@ -129,11 +180,12 @@ class GeofenceController extends Controller
             event: 'geofence.deleted',
             description: "Deleted geofence {$geofence->name}.",
             subject: $geofence,
-            company: $company,
             metadata: [
                 'name' => $geofence->name,
-                'traccar_id' => $geofence->traccar_id,
+                'traccar_geofence_id' => $traccarGeofenceId,
             ],
+            company: $company,
+            request: $request,
         );
 
         $geofence->delete();
@@ -142,9 +194,6 @@ class GeofenceController extends Controller
             try {
                 app(TraccarService::class)->deleteGeofence($traccarGeofenceId);
             } catch (Throwable $e) {
-                // The local row is already gone — this is best-effort
-                // cleanup on Traccar's side, not something worth blocking
-                // or surfacing to the user over.
                 Log::warning('Failed to delete geofence on Traccar.', [
                     'geofence_id' => $geofence->id,
                     'traccar_geofence_id' => $traccarGeofenceId,
@@ -158,15 +207,18 @@ class GeofenceController extends Controller
         return back();
     }
 
-    /**
-     * @return array<string, mixed>
-     */
+    /** @return array<string, mixed> */
     protected function validateGeofence(Request $request, int $companyId): array
     {
         return $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'shape' => ['required', Rule::in(['circle', 'polygon'])],
             'color' => ['nullable', 'string', 'max:20'],
+            'rule_type' => ['sometimes', Rule::in([Geofence::RULE_AUTHORIZED, Geofence::RULE_RESTRICTED, Geofence::RULE_MONITOR])],
+            'alert_on_enter' => ['sometimes', 'boolean'],
+            'alert_on_exit' => ['sometimes', 'boolean'],
+            'alarm_on_breach' => ['sometimes', 'boolean'],
+            'is_active' => ['sometimes', 'boolean'],
             'center_latitude' => ['required_if:shape,circle', 'nullable', 'numeric', 'between:-90,90'],
             'center_longitude' => ['required_if:shape,circle', 'nullable', 'numeric', 'between:-180,180'],
             'radius_meters' => ['required_if:shape,circle', 'nullable', 'numeric', 'min:10'],
@@ -176,12 +228,12 @@ class GeofenceController extends Controller
             'polygon.*.1' => ['numeric', 'between:-180,180'],
             'vehicle_ids' => ['nullable', 'array'],
             'vehicle_ids.*' => ['integer', Rule::exists('vehicles', 'id')->where('company_id', $companyId)],
+            'vehicle_rules' => ['nullable', 'array'],
+            'vehicle_rules.*' => ['nullable', Rule::in(['', Geofence::RULE_AUTHORIZED, Geofence::RULE_RESTRICTED, Geofence::RULE_MONITOR])],
         ]);
     }
 
-    /**
-     * @param  array<string, mixed>  $validated
-     */
+    /** @param array<string, mixed> $validated */
     protected function fillGeofence(Geofence $geofence, array $validated): void
     {
         $geofence->name = $validated['name'];
@@ -191,15 +243,17 @@ class GeofenceController extends Controller
         $geofence->radius_meters = $validated['radius_meters'] ?? null;
         $geofence->polygon = $validated['polygon'] ?? null;
         $geofence->color = $validated['color'] ?? null;
+        $geofence->rule_type = $validated['rule_type'] ?? $geofence->rule_type ?? Geofence::RULE_AUTHORIZED;
+        $geofence->alert_on_enter = array_key_exists('alert_on_enter', $validated) ? (bool) $validated['alert_on_enter'] : ($geofence->alert_on_enter ?? true);
+        $geofence->alert_on_exit = array_key_exists('alert_on_exit', $validated) ? (bool) $validated['alert_on_exit'] : ($geofence->alert_on_exit ?? true);
+        $geofence->alarm_on_breach = array_key_exists('alarm_on_breach', $validated) ? (bool) $validated['alarm_on_breach'] : ($geofence->alarm_on_breach ?? true);
+        $geofence->is_active = array_key_exists('is_active', $validated) ? (bool) $validated['is_active'] : ($geofence->is_active ?? true);
     }
 
     /**
-     * Creates or updates the mirrored geofence on Traccar. The local row is
-     * already saved by the time this runs — a failure here is logged and
-     * reported via a toast, but never rolled back, since our own DB is the
-     * source of truth and this can simply be retried on the next save.
+     * @return array{0: bool, 1: bool} [synced, newlyCreatedOnTraccar]
      */
-    protected function syncToTraccar(Geofence $geofence): bool
+    protected function syncToTraccar(Geofence $geofence): array
     {
         $area = $geofence->shape === 'circle'
             ? GeofenceWkt::circle((float) $geofence->center_latitude, (float) $geofence->center_longitude, (float) $geofence->radius_meters)
@@ -210,52 +264,63 @@ class GeofenceController extends Controller
         try {
             if ($geofence->traccar_geofence_id) {
                 $traccar->updateGeofence($geofence->traccar_geofence_id, $geofence->name, $area);
-            } else {
-                $created = $traccar->createGeofence($geofence->name, $area);
-                $geofence->traccar_geofence_id = $created['id'];
-                $geofence->save();
+
+                return [true, false];
             }
 
-            return true;
+            $created = $traccar->createGeofence($geofence->name, $area);
+            $geofence->traccar_geofence_id = $created['id'];
+            $geofence->save();
+
+            return [true, true];
         } catch (Throwable $e) {
             Log::warning('Failed to sync geofence to Traccar.', [
                 'geofence_id' => $geofence->id,
                 'error' => $e->getMessage(),
             ]);
 
-            return false;
+            return [false, false];
         }
     }
 
     /**
-     * Reconciles the vehicle_geofences pivot against the submitted vehicle
-     * ids, and mirrors each change into Traccar's device permissions. Local
-     * pivot rows are always written regardless of whether the Traccar call
-     * for that specific vehicle succeeds — a per-vehicle Traccar hiccup
-     * shouldn't leave the assignment silently missing from our own records.
-     *
      * @param  array<int, int>  $vehicleIds
+     * @param  array<string|int, string|null>  $vehicleRules
      */
-    protected function syncVehicles(Geofence $geofence, array $vehicleIds): void
-    {
+    protected function syncVehicles(
+        Geofence $geofence,
+        array $vehicleIds,
+        array $vehicleRules = [],
+        bool $forceRelinkAll = false,
+    ): void {
         $currentIds = $geofence->vehicles()->pluck('vehicles.id')->all();
         $added = array_diff($vehicleIds, $currentIds);
         $removed = array_diff($currentIds, $vehicleIds);
 
-        if ($added === [] && $removed === []) {
-            return;
+        $syncPayload = [];
+        foreach ($vehicleIds as $vehicleId) {
+            $override = $vehicleRules[$vehicleId] ?? $vehicleRules[(string) $vehicleId] ?? null;
+            $syncPayload[$vehicleId] = [
+                'rule_type' => ($override !== null && $override !== '') ? $override : null,
+            ];
         }
 
-        $geofence->vehicles()->sync($vehicleIds);
+        $geofence->vehicles()->sync($syncPayload);
 
         if (! $geofence->traccar_geofence_id) {
             return;
         }
 
-        $traccar = app(TraccarService::class);
-        $vehicles = Vehicle::query()->whereIn('id', [...$added, ...$removed])->get()->keyBy('id');
+        $toLink = $forceRelinkAll ? $vehicleIds : $added;
 
-        foreach ($added as $vehicleId) {
+        if ($toLink === [] && $removed === []) {
+            return;
+        }
+
+        $traccar = app(TraccarService::class);
+        $vehicles = Vehicle::query()->whereIn('id', [...$toLink, ...$removed])->get()->keyBy('id');
+
+        foreach ($toLink as $vehicleId) {
             $this->linkVehicleGeofence($traccar, $geofence, $vehicles->get($vehicleId));
         }
 
@@ -264,22 +329,40 @@ class GeofenceController extends Controller
         }
     }
 
+    protected function resolveTraccarDeviceId(TraccarService $traccar, ?Vehicle $vehicle): ?int
+    {
+        if (! $vehicle) {
+            return null;
+        }
+
+        if ($vehicle->traccar_device_id) {
+            return (int) $vehicle->traccar_device_id;
+        }
+
+        if (! $vehicle->obd_device_imei) {
+            return null;
+        }
+
+        $device = $traccar->findDeviceByImei($vehicle->obd_device_imei);
+
+        return $device ? (int) $device['id'] : null;
+    }
+
     protected function linkVehicleGeofence(TraccarService $traccar, Geofence $geofence, ?Vehicle $vehicle): void
     {
-        if (! $vehicle?->obd_device_imei || ! $geofence->traccar_geofence_id) {
+        if (! $geofence->traccar_geofence_id) {
             return;
         }
 
         try {
-            $device = $traccar->findDeviceByImei($vehicle->obd_device_imei);
-
-            if ($device) {
-                $traccar->linkGeofenceToDevice($geofence->traccar_geofence_id, (int) $device['id']);
+            $deviceId = $this->resolveTraccarDeviceId($traccar, $vehicle);
+            if ($deviceId) {
+                $traccar->linkGeofenceToDevice($geofence->traccar_geofence_id, $deviceId);
             }
         } catch (Throwable $e) {
             Log::warning('Failed to link vehicle to geofence on Traccar.', [
                 'geofence_id' => $geofence->id,
-                'vehicle_id' => $vehicle->id,
+                'vehicle_id' => $vehicle?->id,
                 'error' => $e->getMessage(),
             ]);
         }
@@ -287,20 +370,19 @@ class GeofenceController extends Controller
 
     protected function unlinkVehicleGeofence(TraccarService $traccar, Geofence $geofence, ?Vehicle $vehicle): void
     {
-        if (! $vehicle?->obd_device_imei || ! $geofence->traccar_geofence_id) {
+        if (! $geofence->traccar_geofence_id) {
             return;
         }
 
         try {
-            $device = $traccar->findDeviceByImei($vehicle->obd_device_imei);
-
-            if ($device) {
-                $traccar->unlinkGeofenceFromDevice($geofence->traccar_geofence_id, (int) $device['id']);
+            $deviceId = $this->resolveTraccarDeviceId($traccar, $vehicle);
+            if ($deviceId) {
+                $traccar->unlinkGeofenceFromDevice($geofence->traccar_geofence_id, $deviceId);
             }
         } catch (Throwable $e) {
             Log::warning('Failed to unlink vehicle from geofence on Traccar.', [
                 'geofence_id' => $geofence->id,
-                'vehicle_id' => $vehicle->id,
+                'vehicle_id' => $vehicle?->id,
                 'error' => $e->getMessage(),
             ]);
         }

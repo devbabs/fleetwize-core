@@ -6,9 +6,11 @@ use App\Events\VehicleAlarmRecorded;
 use App\Models\Geofence;
 use App\Models\Vehicle;
 use App\Models\VehicleAlarm;
+use App\Services\SystemLogService;
 use App\Services\Tracking\TraccarPayloadNormalizer;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -42,7 +44,10 @@ class ProcessTrackerEvent implements ShouldQueue
             return;
         }
 
-        $vehicle = Vehicle::query()->where('obd_device_imei', $imei)->first();
+        $vehicle = Vehicle::query()
+            ->with('trackerState')
+            ->where('obd_device_imei', $imei)
+            ->first();
 
         if (! $vehicle) {
             Log::warning("Tracker event received for an IMEI with no matching vehicle: {$imei}");
@@ -50,17 +55,45 @@ class ProcessTrackerEvent implements ShouldQueue
             return;
         }
 
+        $normalized = TraccarPayloadNormalizer::normalizeEvent($this->event, $this->device);
+        $resolved = $this->applyGeofenceRules($vehicle, $normalized);
+
+        // Null means the geofence is paused or entry/exit alerts are muted for this vehicle
+        if ($resolved === null) {
+            return;
+        }
+
         $alarm = VehicleAlarm::query()->create([
             'vehicle_id' => $vehicle->id,
-            ...$this->withGeofenceDescription(TraccarPayloadNormalizer::normalizeEvent($this->event, $this->device)),
+            ...$resolved,
         ]);
+
+        // Log critical breaches to the company audit trail
+        if ($alarm->isBreach()) {
+            try {
+                app(SystemLogService::class)->log(
+                    event: 'geofence.breach',
+                    description: "{$vehicle->license_plate}: {$alarm->alarm_description}",
+                    subject: $alarm->geofence ?? $vehicle,
+                    metadata: [
+                        'vehicle_id' => $vehicle->id,
+                        'geofence_id' => $alarm->geofence_id,
+                        'alarm_id' => $alarm->id,
+                        'latitude' => $alarm->latitude,
+                        'longitude' => $alarm->longitude,
+                    ],
+                    company: $vehicle->company,
+                    category: 'geofence',
+                    severity: 'critical',
+                );
+            } catch (Throwable $e) {
+                Log::warning('Failed to write geofence breach audit log.', ['error' => $e->getMessage()]);
+            }
+        }
 
         try {
             broadcast(new VehicleAlarmRecorded($vehicle, $alarm));
         } catch (Throwable $e) {
-            // The row above already saved — a broadcast hiccup shouldn't
-            // fail/retry the whole ingestion job, it just means this one
-            // alarm doesn't push live (it'll still show up on next page load).
             Log::warning('Failed to broadcast vehicle alarm.', [
                 'vehicle_id' => $vehicle->id,
                 'error' => $e->getMessage(),
@@ -69,29 +102,79 @@ class ProcessTrackerEvent implements ShouldQueue
     }
 
     /**
-     * TraccarPayloadNormalizer::normalizeEvent() stays pure/stateless, so
-     * the geofence-name lookup (which needs the DB) happens here instead —
-     * turns the raw "geofenceEnter"/"geofenceExit" type into something
-     * readable, falling back to the raw type string if the geofence can't
-     * be resolved (e.g. it was deleted locally after Traccar already fired
-     * the event, or the event predates this feature).
+     * Evaluates geofence entry/exit rules and escalates violations to `geofenceBreach`.
+     * Returns null when the event should be muted (inactive fence or disabled alert).
      *
      * @param  array<string, mixed>  $alarmData
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    protected function withGeofenceDescription(array $alarmData): array
+    protected function applyGeofenceRules(Vehicle $vehicle, array $alarmData): ?array
     {
-        if (! in_array($alarmData['alarm_type'] ?? null, ['geofenceEnter', 'geofenceExit'], true)) {
+        $rawType = $alarmData['alarm_type'] ?? null;
+
+        if (! in_array($rawType, ['geofenceEnter', 'geofenceExit'], true)) {
             return $alarmData;
         }
 
-        $geofenceId = $this->event['attributes']['geofenceId'] ?? null;
-        $geofence = $geofenceId ? Geofence::query()->where('traccar_geofence_id', $geofenceId)->first() : null;
+        // Traccar 6.x sends geofenceId at top level; older versions nest it under attributes
+        $traccarGeofenceId = (int) ($this->event['geofenceId'] ?? $this->event['attributes']['geofenceId'] ?? 0);
 
-        if ($geofence) {
-            $action = $alarmData['alarm_type'] === 'geofenceEnter' ? 'Entered' : 'Exited';
-            $alarmData['alarm_description'] = "{$action} geofence: {$geofence->name}";
+        $geofence = $traccarGeofenceId > 0
+            ? Geofence::query()
+                ->where('company_id', $vehicle->company_id)
+                ->where('traccar_geofence_id', $traccarGeofenceId)
+                ->first()
+            : null;
+
+        // Populate coordinates from event attributes or fall back to live tracker state
+        $alarmData['latitude'] ??= $this->event['attributes']['latitude'] ?? $vehicle->trackerState?->latitude;
+        $alarmData['longitude'] ??= $this->event['attributes']['longitude'] ?? $vehicle->trackerState?->longitude;
+
+        if (! $geofence) {
+            return $alarmData;
         }
+
+        if (! $geofence->is_active) {
+            return null;
+        }
+
+        $pivot = DB::table('vehicle_geofences')
+            ->where('vehicle_id', $vehicle->id)
+            ->where('geofence_id', $geofence->id)
+            ->first();
+
+        $effectiveRule = $pivot?->rule_type ?? $geofence->rule_type ?? Geofence::RULE_AUTHORIZED;
+        $alertOnEnter = $pivot?->alert_on_enter !== null ? (bool) $pivot->alert_on_enter : (bool) $geofence->alert_on_enter;
+        $alertOnExit = $pivot?->alert_on_exit !== null ? (bool) $pivot->alert_on_exit : (bool) $geofence->alert_on_exit;
+        $alarmOnBreach = $pivot?->alarm_on_breach !== null ? (bool) $pivot->alarm_on_breach : (bool) $geofence->alarm_on_breach;
+
+        $isBreach = $geofence->isBreach($rawType, $effectiveRule);
+
+        $alarmData['geofence_id'] = $geofence->id;
+
+        if ($isBreach && $alarmOnBreach) {
+            $reason = $rawType === 'geofenceExit'
+                ? "Exited authorized zone: {$geofence->name}"
+                : "Entered restricted zone: {$geofence->name}";
+
+            $alarmData['alarm_type'] = 'geofenceBreach';
+            $alarmData['alarm_description'] = "GEOFENCE BREACH — {$reason}";
+            $alarmData['description'] = "Rule: {$effectiveRule} | Direction: {$rawType}";
+
+            return $alarmData;
+        }
+
+        // Not escalated as a breach -> check whether entry/exit alerts are enabled
+        $shouldAlert = ($rawType === 'geofenceEnter' && $alertOnEnter)
+            || ($rawType === 'geofenceExit' && $alertOnExit);
+
+        if (! $shouldAlert) {
+            return null;
+        }
+
+        $action = $rawType === 'geofenceEnter' ? 'Entered' : 'Exited';
+        $alarmData['alarm_description'] = "{$action} geofence: {$geofence->name}";
+        $alarmData['description'] = "Rule: {$effectiveRule} | Direction: {$rawType}";
 
         return $alarmData;
     }

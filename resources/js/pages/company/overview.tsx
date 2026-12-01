@@ -16,13 +16,16 @@ type Stats = {
     openFaults: number;
     faultsToday: number;
     upcomingService: number;
+    overdueService: number;
+    dueSoonService: number;
 };
 
 type RecentFault = {
-    id: number;
+    id: string;
+    vehicleId: number;
     vehicle: string | null;
-    code: string | null;
-    meaning: string | null;
+    title: string;
+    description: string;
     severity: number | null;
     logTime: string | null;
 };
@@ -70,12 +73,12 @@ export default function Overview({ stats, recentFaults, charts }: { stats: Stats
             icon: AlertTriangle,
             accent: 'text-amber-600 dark:text-amber-400',
         },
-        {
+        {   
             label: 'Upcoming Service',
             value: stats.upcomingService,
-            sub: 'next 30 days',
+            sub: `${stats.overdueService} overdue · ${stats.dueSoonService} due soon`,
             icon: Wrench,
-            accent: 'text-brand-navy dark:text-white',
+            accent: stats.overdueService > 0 ? 'text-destructive' : 'text-brand-navy dark:text-white',
         },
     ];
 
@@ -190,28 +193,31 @@ export default function Overview({ stats, recentFaults, charts }: { stats: Stats
             </Card>
 
             <Card>
-                <CardHeader>
+                <CardHeader className="flex flex-row items-center justify-between">
                     <CardTitle>Active Alerts</CardTitle>
+                    <Link href="/alarms" className="text-xs font-medium text-primary hover:underline">
+                        View all
+                    </Link>
                 </CardHeader>
                 <CardContent className="px-0">
                     {recentFaults.length === 0 ? (
                         <p className="px-6 text-sm text-muted-foreground">No open alerts right now.</p>
                     ) : (
                         <div className="divide-y divide-border">
-                            {recentFaults.map((fault) => (
+                            {recentFaults.map((alert) => (
                                 <Link
-                                    key={fault.id}
+                                    key={alert.id}
                                     href="/alarms"
                                     className="flex items-center justify-between gap-4 px-6 py-3 transition-colors hover:bg-muted/50"
                                 >
                                     <div className="min-w-0">
                                         <p className="truncate text-sm font-medium text-foreground">
-                                            {fault.vehicle ?? 'Unknown vehicle'} — {fault.code ?? 'Fault'}
+                                            {alert.vehicle ?? 'Unknown vehicle'} — {alert.title}
                                         </p>
-                                        <p className="truncate text-xs text-muted-foreground">{fault.meaning ?? 'No description available.'}</p>
+                                        <p className="truncate text-xs text-muted-foreground">{alert.description}</p>
                                     </div>
-                                    <Badge variant={fault.severity && fault.severity >= 3 ? 'destructive' : 'secondary'}>
-                                        {fault.severity && fault.severity >= 3 ? 'High' : 'Medium'}
+                                    <Badge variant={alert.severity && alert.severity >= 3 ? 'destructive' : 'secondary'}>
+                                        {alert.severity && alert.severity >= 3 ? 'High' : 'Medium'}
                                     </Badge>
                                 </Link>
                             ))}
