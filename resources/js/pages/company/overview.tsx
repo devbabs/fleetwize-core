@@ -51,6 +51,17 @@ const tooltipStyle = {
     fontSize: 12,
 };
 
+function formatDateTime(value: string | null) {
+    if (!value) {
+        return '—';
+    }
+
+    return new Date(value).toLocaleString(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+    });
+}
+
 export default function Overview({ stats, recentFaults, charts }: { stats: Stats; recentFaults: RecentFault[]; charts: Charts }) {
     const statTiles = [
         {
