@@ -11,6 +11,7 @@ use App\Models\VehicleServiceEntry;
 use App\Models\VehicleTrackerState;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Inertia\Inertia;
 use Inertia\Response;
 
