@@ -250,23 +250,18 @@ class TraccarService
     {
         $this->client()
             ->post('/api/permissions', [
-                'geofenceId' => $geofenceId,
                 'deviceId' => $deviceId,
+                'geofenceId' => $geofenceId,
             ])
             ->throw();
     }
 
-    /**
-     * Untested: this app has only ever created permissions before, never
-     * removed one. Traccar's DELETE /api/permissions is documented to take
-     * the same body shape as the POST — confirm during rollout.
-     */
     public function unlinkGeofenceFromDevice(int $geofenceId, int $deviceId): void
     {
         $this->client()
             ->delete('/api/permissions', [
-                'geofenceId' => $geofenceId,
                 'deviceId' => $deviceId,
+                'geofenceId' => $geofenceId,
             ])
             ->throw();
     }
