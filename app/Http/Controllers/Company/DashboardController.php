@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Company;
 
 use App\Http\Controllers\Company\Concerns\ResolvesCompany;
 use App\Http\Controllers\Controller;
+use App\Models\VehicleEvent;
 use App\Models\VehicleFault;
 use App\Models\VehicleServiceEntry;
 use App\Models\VehicleTrackerState;
