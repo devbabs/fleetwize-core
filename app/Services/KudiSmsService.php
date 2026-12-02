@@ -40,15 +40,22 @@ class KudiSmsService
             'gateway' => config('services.kudisms.gateway'),
         ]);
 
-        if (! $response->successful()) {
+        $payload = $response->json();
+
+        if (! $response->successful() || (is_array($payload) && ($payload['status'] ?? null) === 'error')) {
             Log::error('KudiSMS request failed', [
                 'status' => $response->status(),
-                'body' => $response->body(),
+                'body' => $payload ?? $response->body(),
                 'recipients' => $numbers->all(),
             ]);
 
             return false;
         }
+
+        Log::info('KudiSMS message dispatched', [
+            'body' => $payload ?? $response->body(),
+            'recipients' => $numbers->all(),
+        ]);
 
         return true;
     }
