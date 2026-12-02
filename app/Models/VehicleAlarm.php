@@ -107,7 +107,7 @@ class VehicleAlarm extends Model
             return 4;
         }
 
-        if (in_array($this->alarm_type, ['deviceOverspeed', 'overspeed', 'maintenanceDueSoon'], true)) {
+        if (in_array($this->alarm_type, ['deviceOverspeed', 'overspeed', 'maintenanceDueSoon', 'lowFuel'], true)) {
             return 3;
         }
 

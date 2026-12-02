@@ -104,6 +104,12 @@ export const EVENT_DEFINITIONS: Record<string, AlarmDefinition> = {
         trigger: 'Document expiry date reached or passed (0 days remaining).',
         severity: 'critical',
     },
+    lowFuel: {
+        label: 'Low Fuel Level',
+        meaning: 'Vehicle fuel tank level dropped to 10.0 L or below.',
+        trigger: 'Live CAN or fuel sensor volume <= 10.0 L (re-arms above 12.0 L).',
+        severity: 'critical',
+    },
 };
 
 export const ALARM_SUBTYPE_DEFINITIONS: Record<string, AlarmDefinition> = {

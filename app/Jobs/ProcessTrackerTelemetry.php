@@ -12,6 +12,9 @@
     use Illuminate\Support\Facades\Cache;
     use Illuminate\Support\Facades\Log;
     use Throwable;
+    use App\Events\VehicleAlarmRecorded;
+    use App\Models\VehicleAlarm;
+    use App\Services\SystemLogService;
 
     class ProcessTrackerTelemetry implements ShouldQueue
     {
@@ -89,7 +92,7 @@
             );
 
             // 4. Evaluate Teltonika / OBD diagnostic & Green Driving alerts from position attributes
-            $this->evaluatePositionDiagnostics($vehicle, $trackerState);
+            $this->evaluatePositionDiagnostics($vehicle, $trackerState, $existingState);
 
             try {
                 broadcast(new VehicleTrackerStateUpdated($vehicle, $trackerState));
@@ -168,7 +171,7 @@
             }
         }
 
-        protected function evaluatePositionDiagnostics(Vehicle $vehicle, VehicleTrackerState $state): void
+        protected function evaluatePositionDiagnostics(Vehicle $vehicle, VehicleTrackerState $state, ?VehicleTrackerState $previousState = null,): void
         {
             $attr = $this->position['attributes'] ?? [];
             $gpsTime = $this->position['fixTime'] ?? now()->toIso8601String();
@@ -288,6 +291,82 @@
                     severity: 3,
                     cooldownMinutes: 360, // 6 hours
                 );
+            }
+
+            // G. Low Fuel Level Alert (<= 10.0 L with > 12.0 L refuel hysteresis)
+            $fuelLevel = $state->fuel_level !== null ? (float) $state->fuel_level : null;
+            $lowFuelCacheKey = "low-fuel-alerted:{$vehicle->id}";
+
+            if ($fuelLevel !== null) {
+                // Re-arm once refueled above 12.0 L
+                if ($fuelLevel > 12.0) {
+                    Cache::forget($lowFuelCacheKey);
+                } else {
+                    $hasValidFuelReading = $fuelLevel > 0
+                        || ($previousState !== null && $previousState->fuel_level !== null && (float) $previousState->fuel_level > 0);
+
+                    if ($hasValidFuelReading && $fuelLevel <= 10.0 && ! Cache::has($lowFuelCacheKey)) {
+                        $openLowFuelExists = VehicleAlarm::query()
+                            ->where('vehicle_id', $vehicle->id)
+                            ->where('alarm_type', 'lowFuel')
+                            ->whereNull('acknowledged_at')
+                            ->exists();
+
+                        if (! $openLowFuelExists) {
+                            $litresFormatted = number_format($fuelLevel, 1);
+                            $percentText = $state->fuel_level_percent !== null ? " ({$state->fuel_level_percent}%)" : '';
+                            $plate = $vehicle->license_plate ?? "Vehicle #{$vehicle->id}";
+                            $alarmSummary = "LOW FUEL ALERT — Tank level dropped to {$litresFormatted} L{$percentText} (threshold <= 10.0 L)";
+
+                            $alarm = VehicleAlarm::create([
+                                'vehicle_id' => $vehicle->id,
+                                'obd_device_id' => $deviceId,
+                                'alarm_type' => 'lowFuel',
+                                'alarm_description' => $alarmSummary,
+                                'description' => "Remaining fuel: {$litresFormatted} L{$percentText}",
+                                'latitude' => $state->latitude,
+                                'longitude' => $state->longitude,
+                                'gps_time' => $gpsTime,
+                            ]);
+
+                            try {
+                                app(SystemLogService::class)->log(
+                                    event: 'fuel.low',
+                                    description: "{$plate}: {$alarmSummary}",
+                                    subject: $vehicle,
+                                    metadata: [
+                                        'vehicle_id' => $vehicle->id,
+                                        'alarm_id' => $alarm->id,
+                                        'fuel_level_litres' => $fuelLevel,
+                                        'fuel_level_percent' => $state->fuel_level_percent,
+                                    ],
+                                    company: $vehicle->company,
+                                    category: 'fuel',
+                                    severity: 'warning',
+                                );
+                            } catch (Throwable $e) {
+                                Log::warning('Failed to write low fuel audit log.', ['error' => $e->getMessage()]);
+                            }
+
+                            try {
+                                broadcast(new VehicleAlarmRecorded($vehicle, $alarm));
+                            } catch (Throwable $e) {
+                                Log::warning('Failed to broadcast low fuel alarm.', [
+                                    'vehicle_id' => $vehicle->id,
+                                    'error' => $e->getMessage(),
+                                ]);
+                            }
+
+                            SendLowFuelAlertNotification::dispatch(
+                                $alarm->id,
+                                $fuelLevel,
+                                $state->fuel_level_percent !== null ? (int) $state->fuel_level_percent : null,
+                            );
+                        }
+
+                        Cache::forever($lowFuelCacheKey, true);
+                    }
+                }
             }
         }
 
