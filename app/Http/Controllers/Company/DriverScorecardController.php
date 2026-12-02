@@ -6,8 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\CompanyUser;
 use App\Models\DriverScorecard;
 use App\Models\VehicleTrip;
-use Illuminate\Support\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -17,14 +17,33 @@ class DriverScorecardController extends Controller
     {
         $company = $request->attributes->get('company');
 
+        $period = $request->string('period', 'all')->toString();
+        if (! in_array($period, ['all', 'daily', 'weekly', 'monthly'], true)) {
+            $period = 'all';
+        }
+
+        $driverId = $request->integer('driver_id') ?: null;
+        $from = $period === 'daily' && $request->date('from')
+            ? $request->date('from')->toDateString()
+            : null;
+        $to = $period === 'daily' && $request->date('to')
+            ? $request->date('to')->toDateString()
+            : null;
+
         $scorecards = DriverScorecard::query()
             ->with(['companyUser.user'])
             ->whereHas(
                 'companyUser',
                 fn ($query) => $query->where('company_id', $company->id)
             )
-            ->latest('period_start')
+            ->when($period !== 'all', fn ($q) => $q->where('period_type', $period))
+            ->when($driverId, fn ($q) => $q->where('company_user_id', $driverId))
+            ->when($from, fn ($q) => $q->whereDate('period_start', '>=', $from))
+            ->when($to, fn ($q) => $q->whereDate('period_start', '<=', $to))
+            ->orderByDesc('period_start')
+            ->orderByDesc('id')
             ->paginate(20)
+            ->withQueryString()
             ->through(fn (DriverScorecard $scorecard) => [
                 'id' => $scorecard->id,
                 'driver_id' => $scorecard->company_user_id,
@@ -37,6 +56,8 @@ class DriverScorecardController extends Controller
                 'period_start' => $scorecard->period_start?->toDateString(),
                 'period_end' => $scorecard->period_end?->toDateString(),
                 'trip_count' => $scorecard->trip_count,
+                'distance_km' => $scorecard->distance_km,
+                'fuel_consumed' => $scorecard->fuel_consumed,
 
                 // Overall score
                 'score' => $scorecard->score,
@@ -57,8 +78,27 @@ class DriverScorecardController extends Controller
                 'idle_minutes' => $scorecard->idle_minutes,
             ]);
 
+        $drivers = CompanyUser::query()
+            ->where('company_id', $company->id)
+            ->whereHas('scorecards')
+            ->with('user:id,first_name,last_name')
+            ->get()
+            ->map(fn (CompanyUser $cu) => [
+                'id' => $cu->id,
+                'name' => trim(($cu->user?->first_name ?? '').' '.($cu->user?->last_name ?? '')) ?: "Driver #{$cu->id}",
+            ])
+            ->sortBy('name')
+            ->values();
+
         return Inertia::render('company/drivers/scorecards/index', [
             'scorecards' => $scorecards,
+            'drivers' => $drivers,
+            'filters' => [
+                'period' => $period,
+                'driver_id' => $driverId,
+                'from' => $from,
+                'to' => $to,
+            ],
         ]);
     }
 
@@ -75,7 +115,7 @@ class DriverScorecardController extends Controller
 
         $scorecards = DriverScorecard::query()
             ->where('company_user_id', $driverModel->id)
-            ->latest('period_start')
+            ->orderByDesc('period_start')
             ->get();
 
         $selectedId = $request->integer('scorecard');

@@ -4,16 +4,15 @@ namespace App\Console\Commands;
 
 use App\Models\DriverScorecard;
 use App\Models\VehicleTrip;
-use Carbon\Carbon;
-use Illuminate\Console\Attributes\Description;
-use Illuminate\Console\Attributes\Signature;
-use Illuminate\Console\Command;
 use Carbon\CarbonInterface;
+use Illuminate\Console\Command;
 
 class AggregateDriverScores extends Command
 {
     protected $signature = 'tracker:aggregate-driver-scores
-                            {--days=2 : Number of past days to aggregate for daily scorecards}';
+                            {--days=45 : Number of past days to aggregate for daily scorecards}
+                            {--weeks=8 : Number of past weeks to aggregate for weekly scorecards}
+                            {--months=3 : Number of past months to aggregate for monthly scorecards}';
 
     protected $description = 'Generate daily, weekly and monthly driver scorecards across the 5 core driving behaviours';
 
@@ -21,6 +20,8 @@ class AggregateDriverScores extends Command
     {
         $now = now();
         $days = max(2, (int) $this->option('days'));
+        $weeks = max(2, (int) $this->option('weeks'));
+        $months = max(2, (int) $this->option('months'));
 
         // Daily: last N days including today
         for ($i = $days - 1; $i >= 0; $i--) {
@@ -28,13 +29,19 @@ class AggregateDriverScores extends Command
             $this->aggregatePeriod('daily', $day->copy()->startOfDay(), $day->copy()->endOfDay());
         }
 
-        // Weekly: last week + current week
-        $this->aggregatePeriod('weekly', $now->copy()->subWeek()->startOfWeek(), $now->copy()->subWeek()->endOfWeek());
-        $this->aggregatePeriod('weekly', $now->copy()->startOfWeek(), $now->copy()->endOfWeek());
+        // Weekly: last N weeks including current week
+        for ($w = $weeks - 1; $w >= 0; $w--) {
+            $week = $now->copy()->subWeeks($w);
+            $this->aggregatePeriod('weekly', $week->copy()->startOfWeek(), $week->copy()->endOfWeek());
+        }
 
-        // Monthly: last month + current month
-        $this->aggregatePeriod('monthly', $now->copy()->subMonth()->startOfMonth(), $now->copy()->subMonth()->endOfMonth());
-        $this->aggregatePeriod('monthly', $now->copy()->startOfMonth(), $now->copy()->endOfMonth());
+        // Monthly: last N months including current month
+        for ($m = $months - 1; $m >= 0; $m--) {
+            $month = $now->copy()->subMonths($m);
+            $this->aggregatePeriod('monthly', $month->copy()->startOfMonth(), $month->copy()->endOfMonth());
+        }
+
+        $this->info('Driver scorecards aggregated successfully.');
 
         return self::SUCCESS;
     }
@@ -71,6 +78,10 @@ class AggregateDriverScores extends Command
 
         $totalDistance = round($trips->sum(fn ($trip) => (float) ($trip->distance_km ?? 0)), 2);
         $durationSeconds = (int) $trips->sum(fn ($trip) => (int) ($trip->duration_seconds ?? 0));
+        $totalFuelConsumed = round((float) $trips->sum(fn ($trip) => (float) ($trip->fuel_consumed ?? 0)), 2);
+        $fuelEfficiencyKmPerL = ($totalFuelConsumed > 0 && $totalDistance > 0)
+            ? round($totalDistance / $totalFuelConsumed, 2)
+            : null;
 
         $harshBrakingEvents = (int) $trips->sum(fn ($trip) => (int) ($trip->harsh_braking_events ?? 0));
         $harshAccelerationEvents = (int) $trips->sum(fn ($trip) => (int) ($trip->harsh_acceleration_events ?? 0));
@@ -83,19 +94,6 @@ class AggregateDriverScores extends Command
         $speedingScore = $this->weightedAverage($trips, 'speeding_score', $totalDistance);
         $hardCorneringScore = $this->weightedAverage($trips, 'hard_cornering_score', $totalDistance);
         $idlingScore = $this->weightedAverage($trips, 'idling_score', $totalDistance);
-
-        $totalDistance = round($trips->sum(fn ($trip) => (float) ($trip->distance_km ?? 0)), 2);
-        $durationSeconds = (int) $trips->sum(fn ($trip) => (int) ($trip->duration_seconds ?? 0));
-
-        // Total fuel burned (Liters) across all trips in this period
-        $totalFuelConsumed = round((float) $trips->sum(
-            fn ($trip) => (float) ($trip->fuel_consumed ?? 0)
-        ), 2);
-
-        // Fuel efficiency (km/L) when both distance and fuel are > 0
-        $fuelEfficiencyKmPerL = ($totalFuelConsumed > 0 && $totalDistance > 0)
-            ? round($totalDistance / $totalFuelConsumed, 2)
-            : null;
 
         $score = round(
             ($harshBrakingScore * 0.20)
