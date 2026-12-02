@@ -253,21 +253,22 @@ class FuelController extends Controller
         }
 
         // 6. FM-03 Driver Behavior Cost-Saving Insights
+        // 6. FM-03 Driver Behavior Cost-Saving Insights
         $driverInsights = DB::table('vehicle_trips')
             ->join('company_users', 'vehicle_trips.company_user_id', '=', 'company_users.id')
             ->join('users', 'company_users.user_id', '=', 'users.id')
             ->whereIn('vehicle_trips.vehicle_id', empty($scopedVehicleIds) ? [0] : $scopedVehicleIds)
             ->when($startDate, fn ($q) => $q->where('vehicle_trips.start_time', '>=', $startDate->copy()->startOfDay()))
-            ->groupBy('company_users.id', 'users.name')
-            ->selectRaw('
+            ->groupBy('company_users.id', 'users.first_name', 'users.last_name')
+            ->selectRaw("
                 company_users.id as driver_id,
-                users.name as driver_name,
+                TRIM(CONCAT(COALESCE(users.first_name, ''), ' ', COALESCE(users.last_name, ''))) as driver_name,
                 COALESCE(SUM(vehicle_trips.distance_km), 0) as distance_km,
                 COALESCE(SUM(vehicle_trips.fuel_consumed), 0) as burned_litres,
                 COALESCE(SUM(vehicle_trips.idle_minutes), 0) as idle_minutes,
                 COALESCE(SUM(vehicle_trips.harsh_acceleration_events), 0) as harsh_accel,
                 COALESCE(SUM(vehicle_trips.overspeed_events), 0) as overspeed
-            ')
+            ")
             ->orderByDesc('idle_minutes')
             ->limit(5)
             ->get()
@@ -280,7 +281,7 @@ class FuelController extends Controller
 
                 return [
                     'driverId' => (int) $row->driver_id,
-                    'driverName' => $row->driver_name,
+                    'driverName' => $row->driver_name ?: 'Unknown Driver',
                     'distanceKm' => $dist,
                     'kmPerLitre' => ($burned > 0 && $dist > 0) ? round($dist / $burned, 2) : null,
                     'idleMinutes' => $idleMins,
