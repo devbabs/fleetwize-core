@@ -1,9 +1,21 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
+import { Calendar, FilterX } from 'lucide-react';
 import { useMemo, useState } from 'react';
+
+import { Pagination } from '@/components/company/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
 import CompanyLayout from '@/layouts/company/company-layout';
+import type { Paginated } from '@/types/pagination';
 
 interface ScorecardItem {
     id: number;
@@ -13,6 +25,8 @@ interface ScorecardItem {
     period_start: string | null;
     period_end: string | null;
     trip_count: number;
+    distance_km?: number | string | null;
+    fuel_consumed?: number | string | null;
     score: number;
     grade: string;
     // 5 core behaviour scores (0 - 100)
@@ -29,10 +43,22 @@ interface ScorecardItem {
     idle_minutes?: number;
 }
 
+interface DriverOption {
+    id: number;
+    name: string;
+}
+
+interface Filters {
+    period: string;
+    driver_id: number | null;
+    from: string | null;
+    to: string | null;
+}
+
 interface Props {
-    scorecards: {
-        data: ScorecardItem[];
-    };
+    scorecards: Paginated<ScorecardItem>;
+    drivers: DriverOption[];
+    filters: Filters;
 }
 
 const BEHAVIOUR_PILLARS = [
@@ -62,13 +88,67 @@ function gradeBadgeVariant(grade: string): 'default' | 'secondary' | 'outline' |
     return 'destructive';
 }
 
-export default function Index({ scorecards }: Props) {
-    const [periodFilter, setPeriodFilter] = useState<string>('all');
+export default function Index({ scorecards, drivers = [], filters }: Props) {
+    const activePeriod = filters?.period || 'all';
+    const [dateFrom, setDateFrom] = useState<string>(filters?.from ?? '');
+    const [dateTo, setDateTo] = useState<string>(filters?.to ?? '');
 
-    const rows = useMemo(() => {
-        if (periodFilter === 'all') return scorecards.data;
-        return scorecards.data.filter((item) => item.period_type === periodFilter);
-    }, [scorecards.data, periodFilter]);
+    const rows = scorecards.data;
+
+    const navigateWithFilters = (next: {
+        period?: string;
+        driver_id?: string | null;
+        from?: string;
+        to?: string;
+    }) => {
+        const period = next.period ?? activePeriod;
+        const driverVal =
+            next.driver_id !== undefined
+                ? next.driver_id
+                : filters?.driver_id
+                  ? String(filters.driver_id)
+                  : 'all';
+
+        const params: Record<string, string> = {};
+        if (period && period !== 'all') {
+            params.period = period;
+        }
+        if (driverVal && driverVal !== 'all') {
+            params.driver_id = driverVal;
+        }
+        if (period === 'daily') {
+            const f = next.from !== undefined ? next.from : dateFrom;
+            const t = next.to !== undefined ? next.to : dateTo;
+            if (f) params.from = f;
+            if (t) params.to = t;
+        }
+
+        router.get('/drivers-scorecard', params, {
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
+
+    const handlePeriodChange = (period: string) => {
+        if (period !== 'daily') {
+            setDateFrom('');
+            setDateTo('');
+            navigateWithFilters({ period, from: '', to: '' });
+            return;
+        }
+        navigateWithFilters({ period });
+    };
+
+    const handleApplyDateRange = (e: React.FormEvent) => {
+        e.preventDefault();
+        navigateWithFilters({ period: 'daily', from: dateFrom, to: dateTo });
+    };
+
+    const handleClearDateRange = () => {
+        setDateFrom('');
+        setDateTo('');
+        navigateWithFilters({ period: 'daily', from: '', to: '' });
+    };
 
     const summary = useMemo(() => {
         if (rows.length === 0) {
@@ -80,20 +160,20 @@ export default function Index({ scorecards }: Props) {
         const atRiskCount = rows.filter((r) => toSafeNumber(r.score) < 70).length;
 
         return {
-            count: rows.length,
+            count: scorecards.total ?? rows.length,
             avgScore: (totalScore / rows.length).toFixed(1),
             totalTrips,
             atRiskCount,
         };
-    }, [rows]);
+    }, [rows, scorecards.total]);
 
     return (
         <CompanyLayout title="Driver Scorecards">
             <Head title="Driver Scorecards" />
 
             <div className="space-y-6">
-                {/* Header + Period Filter */}
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                {/* Header + Period & Driver Filters */}
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight">Driver Scorecards</h1>
                         <p className="text-sm text-muted-foreground">
@@ -101,21 +181,101 @@ export default function Index({ scorecards }: Props) {
                         </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/40 p-1">
-                        {['all', 'daily', 'weekly', 'monthly'].map((period) => (
-                            <Button
-                                key={period}
-                                type="button"
-                                size="sm"
-                                variant={periodFilter === period ? 'default' : 'ghost'}
-                                className="capitalize"
-                                onClick={() => setPeriodFilter(period)}
+                    <div className="flex flex-wrap items-center gap-2">
+                        {drivers.length > 0 && (
+                            <Select
+                                value={filters?.driver_id ? String(filters.driver_id) : 'all'}
+                                onValueChange={(val) =>
+                                    navigateWithFilters({ driver_id: val === 'all' ? null : val })
+                                }
                             >
-                                {period}
-                            </Button>
-                        ))}
+                                <SelectTrigger className="w-[190px]">
+                                    <SelectValue placeholder="All Drivers" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">All Drivers</SelectItem>
+                                    {drivers.map((d) => (
+                                        <SelectItem key={d.id} value={String(d.id)}>
+                                            {d.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/40 p-1">
+                            {['all', 'daily', 'weekly', 'monthly'].map((period) => (
+                                <Button
+                                    key={period}
+                                    type="button"
+                                    size="sm"
+                                    variant={activePeriod === period ? 'default' : 'ghost'}
+                                    className="capitalize"
+                                    onClick={() => handlePeriodChange(period)}
+                                >
+                                    {period}
+                                </Button>
+                            ))}
+                        </div>
                     </div>
                 </div>
+
+                {/* Custom Date Range Filter (Daily Tab) */}
+                {activePeriod === 'daily' && (
+                    <form
+                        onSubmit={handleApplyDateRange}
+                        className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-3.5"
+                    >
+                        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                            <Calendar className="size-4 text-muted-foreground" />
+                            <span>Daily Date Range:</span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                            <label htmlFor="scorecard-from" className="text-xs text-muted-foreground">
+                                From
+                            </label>
+                            <Input
+                                id="scorecard-from"
+                                type="date"
+                                value={dateFrom}
+                                onChange={(e) => setDateFrom(e.target.value)}
+                                className="h-9 w-[155px]"
+                            />
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                            <label htmlFor="scorecard-to" className="text-xs text-muted-foreground">
+                                To
+                            </label>
+                            <Input
+                                id="scorecard-to"
+                                type="date"
+                                value={dateTo}
+                                onChange={(e) => setDateTo(e.target.value)}
+                                className="h-9 w-[155px]"
+                            />
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                            <Button type="submit" size="sm">
+                                Apply Range
+                            </Button>
+                            {(filters?.from || filters?.to || dateFrom || dateTo) && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="gap-1.5"
+                                    onClick={handleClearDateRange}
+                                >
+                                    <FilterX className="size-3.5" />
+                                    Reset
+                                </Button>
+                            )}
+                        </div>
+                    </form>
+                )}
 
                 {/* Top Summary KPIs */}
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -136,7 +296,7 @@ export default function Index({ scorecards }: Props) {
                     <Card>
                         <CardHeader className="pb-2">
                             <CardTitle className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                                Scorecards Shown
+                                Total Scorecards
                             </CardTitle>
                         </CardHeader>
                         <CardContent>
@@ -147,7 +307,7 @@ export default function Index({ scorecards }: Props) {
                     <Card>
                         <CardHeader className="pb-2">
                             <CardTitle className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                                Trips Evaluated
+                                Trips Evaluated (Page)
                             </CardTitle>
                         </CardHeader>
                         <CardContent>
@@ -168,8 +328,8 @@ export default function Index({ scorecards }: Props) {
                 </div>
 
                 {/* Main Scorecard Table */}
-                <Card>
-                    <CardHeader>
+                <Card className="overflow-hidden py-0">
+                    <CardHeader className="border-b py-4">
                         <CardTitle>Driver Performance</CardTitle>
                     </CardHeader>
 
@@ -180,7 +340,7 @@ export default function Index({ scorecards }: Props) {
                                     <tr className="border-b bg-muted/30 text-xs uppercase tracking-wider text-muted-foreground">
                                         <th className="p-3 text-left">Driver</th>
                                         <th className="p-3 text-left">Period</th>
-                                        <th className="p-3 text-right">Trips</th>
+                                        <th className="p-3 text-right">Trips / Dist</th>
                                         <th className="p-3 text-left">Overall</th>
                                         <th className="p-3 text-left">5 Core Behaviours</th>
                                         <th className="p-3 text-left">Grade</th>
@@ -192,13 +352,14 @@ export default function Index({ scorecards }: Props) {
                                     {rows.length === 0 ? (
                                         <tr>
                                             <td colSpan={7} className="p-8 text-center text-muted-foreground">
-                                                No scorecards match the selected period.
+                                                No scorecards match the selected filters.
                                             </td>
                                         </tr>
                                     ) : (
                                         rows.map((scorecard) => {
                                             const overall = toSafeNumber(scorecard.score);
                                             const clampedOverall = Math.max(0, Math.min(100, overall));
+                                            const distance = toSafeNumber(scorecard.distance_km, 0);
 
                                             return (
                                                 <tr key={scorecard.id} className="hover:bg-muted/30">
@@ -215,8 +376,13 @@ export default function Index({ scorecards }: Props) {
                                                         </div>
                                                     </td>
 
-                                                    <td className="p-3 text-right font-medium tabular-nums">
-                                                        {scorecard.trip_count}
+                                                    <td className="p-3 text-right tabular-nums whitespace-nowrap">
+                                                        <div className="font-medium">{scorecard.trip_count} trips</div>
+                                                        {distance > 0 && (
+                                                            <div className="text-xs text-muted-foreground">
+                                                                {distance.toFixed(1)} km
+                                                            </div>
+                                                        )}
                                                     </td>
 
                                                     <td className="p-3 whitespace-nowrap">
@@ -285,6 +451,12 @@ export default function Index({ scorecards }: Props) {
                                 </tbody>
                             </table>
                         </div>
+                        <Pagination
+                            links={scorecards.links}
+                            from={scorecards.from}
+                            to={scorecards.to}
+                            total={scorecards.total}
+                        />
                     </CardContent>
                 </Card>
             </div>
