@@ -79,6 +79,8 @@ class SyncVehicleTrips extends Command
             $to
         );
 
+        $trips = $this->mergeSplitTrips($trips);
+
         $saved = 0;
 
         foreach ($trips as $trip) {
@@ -243,6 +245,64 @@ class SyncVehicleTrips extends Command
             : null;
     }
 
+    protected function mergeSplitTrips(array $trips, int $maxGapSeconds = 300): array
+    {
+        $valid = array_values(array_filter(
+            $trips,
+            fn ($t) => isset($t['startTime'], $t['endTime'])
+        ));
+
+        if (count($valid) <= 1) {
+            return $valid;
+        }
+
+        usort($valid, fn ($a, $b) => strcmp((string) $a['startTime'], (string) $b['startTime']));
+
+        $merged = [$valid[0]];
+
+        for ($i = 1, $count = count($valid); $i < $count; $i++) {
+            $current = $valid[$i];
+            $lastIndex = count($merged) - 1;
+            $previous = $merged[$lastIndex];
+
+            $prevEnd = Carbon::parse($previous['endTime']);
+            $currStart = Carbon::parse($current['startTime']);
+            $gapSeconds = $prevEnd->diffInSeconds($currStart, false);
+
+            if ($gapSeconds <= $maxGapSeconds) {
+                $currEnd = Carbon::parse($current['endTime']);
+                $prevStart = Carbon::parse($previous['startTime']);
+
+                $totalDistance = (float) ($previous['distance'] ?? 0) + (float) ($current['distance'] ?? 0);
+                $totalSpanMs = max(
+                    (int) ($previous['duration'] ?? 0) + (int) ($current['duration'] ?? 0),
+                    $prevStart->diffInMilliseconds($currEnd)
+                );
+
+                $avgSpeedKnots = $totalSpanMs > 0
+                    ? (($totalDistance / ($totalSpanMs / 1000)) * 1.943844)
+                    : (float) ($previous['averageSpeed'] ?? 0);
+
+                $merged[$lastIndex] = array_merge($previous, [
+                    'endTime' => $current['endTime'],
+                    'distance' => $totalDistance,
+                    'duration' => $totalSpanMs,
+                    'averageSpeed' => round($avgSpeedKnots, 2),
+                    'maxSpeed' => max((float) ($previous['maxSpeed'] ?? 0), (float) ($current['maxSpeed'] ?? 0)),
+                    'spentFuel' => (float) ($previous['spentFuel'] ?? 0) + (float) ($current['spentFuel'] ?? 0),
+                    'endOdometer' => $current['endOdometer'] ?? $previous['endOdometer'] ?? null,
+                    'endPositionId' => $current['endPositionId'] ?? $previous['endPositionId'] ?? null,
+                    'endLat' => $current['endLat'] ?? $previous['endLat'] ?? null,
+                    'endLon' => $current['endLon'] ?? $previous['endLon'] ?? null,
+                    'endAddress' => $current['endAddress'] ?? $previous['endAddress'] ?? null,
+                ]);
+            } else {
+                $merged[] = $current;
+            }
+        }
+
+        return $merged;
+    }
 
     protected function driverCompanyUserId(Vehicle $vehicle, Carbon $tripStart): ?int 
     {

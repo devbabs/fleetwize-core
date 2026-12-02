@@ -8,6 +8,7 @@ use App\Models\VehicleTrip;
 use App\Services\Tracking\TraccarService;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -79,6 +80,9 @@ class BackFillTrips extends Command
                     $this->line("  -> Fetching {$dayStart->toDateString()} ({$dayStart->format('H:i')} - {$dayEnd->format('H:i')})...");
 
                     $trips = $traccar->tripsForDevice($vehicle->traccar_device_id, $dayStart, $dayEnd);
+
+                    $trips = $this->mergeSplitTrips($trips);
+
                     $count = count($trips);
                     $totalVehicleTrips += $count;
 
@@ -209,13 +213,72 @@ class BackFillTrips extends Command
         }
     }
 
+    protected function mergeSplitTrips(array $trips, int $maxGapSeconds = 300): array
+    {
+        $valid = array_values(array_filter(
+            $trips,
+            fn ($t) => isset($t['startTime'], $t['endTime'])
+        ));
+
+        if (count($valid) <= 1) {
+            return $valid;
+        }
+
+        usort($valid, fn ($a, $b) => strcmp((string) $a['startTime'], (string) $b['startTime']));
+
+        $merged = [$valid[0]];
+
+        for ($i = 1, $count = count($valid); $i < $count; $i++) {
+            $current = $valid[$i];
+            $lastIndex = count($merged) - 1;
+            $previous = $merged[$lastIndex];
+
+            $prevEnd = Carbon::parse($previous['endTime']);
+            $currStart = Carbon::parse($current['startTime']);
+            $gapSeconds = $prevEnd->diffInSeconds($currStart, false);
+
+            if ($gapSeconds <= $maxGapSeconds) {
+                $currEnd = Carbon::parse($current['endTime']);
+                $prevStart = Carbon::parse($previous['startTime']);
+
+                $totalDistance = (float) ($previous['distance'] ?? 0) + (float) ($current['distance'] ?? 0);
+                $totalSpanMs = max(
+                    (int) ($previous['duration'] ?? 0) + (int) ($current['duration'] ?? 0),
+                    $prevStart->diffInMilliseconds($currEnd)
+                );
+
+                $avgSpeedKnots = $totalSpanMs > 0
+                    ? (($totalDistance / ($totalSpanMs / 1000)) * 1.943844)
+                    : (float) ($previous['averageSpeed'] ?? 0);
+
+                $merged[$lastIndex] = array_merge($previous, [
+                    'endTime' => $current['endTime'],
+                    'distance' => $totalDistance,
+                    'duration' => $totalSpanMs,
+                    'averageSpeed' => round($avgSpeedKnots, 2),
+                    'maxSpeed' => max((float) ($previous['maxSpeed'] ?? 0), (float) ($current['maxSpeed'] ?? 0)),
+                    'spentFuel' => (float) ($previous['spentFuel'] ?? 0) + (float) ($current['spentFuel'] ?? 0),
+                    'endOdometer' => $current['endOdometer'] ?? $previous['endOdometer'] ?? null,
+                    'endPositionId' => $current['endPositionId'] ?? $previous['endPositionId'] ?? null,
+                    'endLat' => $current['endLat'] ?? $previous['endLat'] ?? null,
+                    'endLon' => $current['endLon'] ?? $previous['endLon'] ?? null,
+                    'endAddress' => $current['endAddress'] ?? $previous['endAddress'] ?? null,
+                ]);
+            } else {
+                $merged[] = $current;
+            }
+        }
+
+        return $merged;
+    }
+
     protected function resolveTripAddress(
         TraccarService $traccar,
         ?string $address,
         ?float $latitude,
         ?float $longitude
     ): ?string {
-        if (!empty($address)) {
+        if (! empty($address)) {
             return $address;
         }
 
@@ -223,11 +286,22 @@ class BackFillTrips extends Command
             return null;
         }
 
+        $cacheKey = sprintf('geocode:%.4f:%.4f', $latitude, $longitude);
+
+        if (Cache::has($cacheKey)) {
+            return Cache::get($cacheKey);
+        }
+
         try {
-            return $traccar->reverseGeocode(
-                $latitude,
-                $longitude
-            );
+            $resolved = $traccar->reverseGeocode($latitude, $longitude);
+
+            if (! empty($resolved)) {
+                Cache::put($cacheKey, $resolved, now()->addDays(30));
+            }
+
+            usleep(1_100_000);
+
+            return $resolved;
         } catch (Throwable $e) {
             Log::warning('Failed to geocode trip address.', [
                 'latitude' => $latitude,
