@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
@@ -47,45 +48,48 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * @mixin \Eloquent
  */
-#[Fillable(['expense_type', 'amount', 'is_recurring', 'date', 'recurring_end_date', 'recurring_frequency', 'notes'])]
+#[Fillable([
+    'company_id',
+    'vehicle_id',
+    'vendor_id',
+    'reported_by',
+    'expense_type',
+    'amount',
+    'is_recurring',
+    'date',
+    'recurring_end_date',
+    'recurring_frequency',
+    'notes',
+])]
 class VehicleExpense extends Model
 {
+    use Auditable;
+
     protected function casts(): array
     {
         return [
+            'amount' => 'float',
             'is_recurring' => 'boolean',
             'date' => 'date',
             'recurring_end_date' => 'date',
         ];
     }
 
-    /**
-     * @return BelongsTo<Vehicle, $this>
-     */
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
     }
 
-    /**
-     * @return BelongsTo<Vendor, $this>
-     */
     public function vendor(): BelongsTo
     {
         return $this->belongsTo(Vendor::class);
     }
 
-    /**
-     * @return BelongsTo<Company, $this>
-     */
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function reporter(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reported_by');

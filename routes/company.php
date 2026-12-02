@@ -73,7 +73,10 @@ Route::domain('{company_slug}.'.config('fleetwize.tenant_domain'))->group(functi
         Route::get('/fuel', [FuelController::class, 'index'])->name('fuel.index');
         Route::post('/fuel', [FuelController::class, 'store'])->name('fuel.store');
         Route::delete('/fuel/{fuelEntry}', [FuelController::class, 'destroy'])->name('fuel.destroy');
+
         Route::get('/expenses', [ExpenseController::class, 'index'])->name('expenses.index');
+        Route::post('/expenses', [ExpenseController::class, 'store'])->name('expenses.store');
+        Route::delete('/expenses/{expense}', [ExpenseController::class, 'destroy'])->name('expenses.destroy');
 
         Route::get('/alarms', [AlarmController::class, 'index'])->name('alarms.index');
         Route::patch('/alarms/{fault}/clear', [AlarmController::class, 'clear'])->name('alarms.clear');
