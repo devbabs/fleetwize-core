@@ -74,6 +74,36 @@ export const EVENT_DEFINITIONS: Record<string, AlarmDefinition> = {
         trigger: 'Hardware sensor threshold breached on device.',
         severity: 'critical',
     },
+    geofenceBreach: {
+        label: 'Geo Fence Breach',
+        meaning: 'Vehicle violated an assigned authorized or restricted geofence rule.',
+        trigger: 'Exited an authorized zone or entered a restricted zone.',
+        severity: 'critical',
+    },
+    maintenanceDueSoon: {
+        label: 'Maintenance Due Soon',
+        meaning: 'Vehicle is approaching a scheduled service interval.',
+        trigger: 'Remaining distance <= 500 km, <= 14 days, or <= 20 engine hours.',
+        severity: 'warning',
+    },
+    maintenanceOverdue: {
+        label: 'Maintenance Overdue',
+        meaning: 'Vehicle has exceeded its scheduled service interval.',
+        trigger: 'Remaining distance <= 0 km, <= 0 days, or <= 0 engine hours.',
+        severity: 'critical',
+    },
+    documentExpiringSoon: {
+        label: 'Document Expiring Soon',
+        meaning: 'Vehicle compliance document is approaching expiration.',
+        trigger: 'Document reached 30-day, 14-day, 7-day, or 3-day expiry window.',
+        severity: 'warning',
+    },
+    documentExpired: {
+        label: 'Document Expired',
+        meaning: 'Vehicle compliance document has expired.',
+        trigger: 'Document expiry date reached or passed (0 days remaining).',
+        severity: 'critical',
+    },
 };
 
 export const ALARM_SUBTYPE_DEFINITIONS: Record<string, AlarmDefinition> = {

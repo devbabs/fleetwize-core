@@ -95,7 +95,7 @@ class VehicleAlarm extends Model
 
     public function severity(): int
     {
-        if ($this->alarm_type === 'geofenceBreach') {
+        if (in_array($this->alarm_type, ['geofenceBreach', 'maintenanceOverdue', 'documentExpired'], true)) {
             return 4;
         }
 
@@ -107,11 +107,11 @@ class VehicleAlarm extends Model
             return 4;
         }
 
-        if (in_array($this->alarm_type, ['deviceOverspeed', 'overspeed'], true)) {
+        if (in_array($this->alarm_type, ['deviceOverspeed', 'overspeed', 'maintenanceDueSoon'], true)) {
             return 3;
         }
 
-        if (in_array($this->alarm_type, ['deviceOffline', 'geofenceExit'], true)) {
+        if (in_array($this->alarm_type, ['deviceOffline', 'geofenceExit', 'documentExpiringSoon'], true)) {
             return 2;
         }
 

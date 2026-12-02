@@ -38,7 +38,7 @@ class SendDocumentExpiryReminder implements ShouldQueue
 
     public function handle(KudiSmsService $sms): void
     {
-        $doc = VehicleDocument::with(['vehicle.company.users', 'vehicle.driver', 'document'])
+        $doc = VehicleDocument::with(['vehicle.company.users', 'vehicle.driver', 'vehicle.trackerState', 'document'])
             ->find($this->vehicleDocumentId);
 
         if (! $doc || ! $doc->vehicle) {
@@ -47,8 +47,41 @@ class SendDocumentExpiryReminder implements ShouldQueue
 
         $vehicle = $doc->vehicle;
         $docTitle = $doc->document?->title ?? 'Vehicle Document';
-        $plate = $vehicle->plate_number ?? $vehicle->name ?? "Vehicle #{$vehicle->id}";
+        $plate = $vehicle->license_plate ?? trim("{$vehicle->make} {$vehicle->model}") ?: "Vehicle #{$vehicle->id}";
         $expiryFormatted = Carbon::parse($doc->expires_at)->format('d M Y');
+        $isExpired = $this->daysRemaining <= 0;
+
+        $milestoneLabel = match ($this->milestone) {
+            'expired' => 'EXPIRED',
+            '3_days' => '3-Day Notice',
+            '7_days' => '7-Day Notice',
+            '14_days' => '14-Day Notice',
+            '30_days' => '30-Day Notice',
+            default => $this->milestone,
+        };
+
+        $alarmSummary = $isExpired
+            ? "DOCUMENT EXPIRED — {$docTitle} expired on {$expiryFormatted}"
+            : "DOCUMENT EXPIRING ({$milestoneLabel}) — {$docTitle} expires in {$this->daysRemaining} day(s) ({$expiryFormatted})";
+
+        $alarm = VehicleAlarm::create([
+            'vehicle_id' => $vehicle->id,
+            'alarm_type' => $isExpired ? 'documentExpired' : 'documentExpiringSoon',
+            'alarm_description' => $alarmSummary,
+            'description' => "Milestone: {$this->milestone} | VehicleDocument #{$doc->id}",
+            'latitude' => $vehicle->trackerState?->latitude,
+            'longitude' => $vehicle->trackerState?->longitude,
+            'gps_time' => now(),
+        ]);
+
+        try {
+            broadcast(new VehicleAlarmRecorded($vehicle, $alarm));
+        } catch (Throwable $e) {
+            Log::warning('Failed to broadcast document expiry alarm.', [
+                'vehicle_id' => $vehicle->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
 
         // 1. Resolve Admin / Fleet Manager recipients for this company
         $managers = $vehicle->company?->users()
@@ -74,11 +107,10 @@ class SendDocumentExpiryReminder implements ShouldQueue
         if ($this->milestone !== '30_days') {
             $phones = $recipients->pluck('phone')->filter()->all();
 
-            $statusText = $this->daysRemaining <= 0
+            $statusText = $isExpired
                 ? "EXPIRED on {$expiryFormatted}"
                 : "expires in {$this->daysRemaining} day(s) ({$expiryFormatted})";
 
-            // Keep SMS <= 160 chars so it bills as 1 SMS page on KudiSMS
             $smsBody = "Fleetwize Alert: {$docTitle} for {$plate} {$statusText}. Please renew promptly.";
 
             $sms->send($phones, $smsBody);

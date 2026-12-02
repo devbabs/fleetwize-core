@@ -69,10 +69,14 @@ const eventTypeLabels: Record<string, string> = {
     deviceStopped: 'Vehicle Stopped',
     deviceOverspeed: 'Overspeeding',
     alarm: 'Alarm',
-    geofenceBreach: 'Geofence Breach',
+    geofenceBreach: 'Geo Fence Breach',
     geofenceEnter: 'Geofence Enter',
     geofenceExit: 'Geofence Exit',
     maintenance: 'Maintenance',
+    maintenanceDueSoon: 'Maintenance Due Soon',
+    maintenanceOverdue: 'Maintenance Overdue',
+    documentExpiringSoon: 'Document Expiring Soon',
+    documentExpired: 'Document Expired',
     queuedCommandSent: 'Command Queued',
 };
 
@@ -90,7 +94,19 @@ function formatDateTime(value: string | null) {
 function eventTypeBadge(eventType: string) {
     switch (eventType) {
         case 'geofenceBreach':
-            return <Badge variant="destructive">Geofence Breach</Badge>;
+            return <Badge variant="destructive">Geo Fence Breach</Badge>;
+
+        case 'maintenanceOverdue':
+            return <Badge variant="destructive">Maintenance Overdue</Badge>;
+
+        case 'maintenanceDueSoon':
+            return <Badge variant="secondary">Maintenance Due Soon</Badge>;
+
+        case 'documentExpired':
+            return <Badge variant="destructive">Document Expired</Badge>;
+
+        case 'documentExpiringSoon':
+            return <Badge variant="secondary">Document Expiring Soon</Badge>;
 
         case 'alarm':
             return <Badge variant="destructive">Alarm</Badge>;

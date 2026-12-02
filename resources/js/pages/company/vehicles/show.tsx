@@ -352,10 +352,15 @@ const eventTypeLabels: Record<string, string> = {
     deviceStopped: 'Vehicle Stopped',
     deviceOverspeed: 'Overspeeding',
     alarm: 'Alarm',
-    geofenceBreach: 'Geofence Breach',
+    geofenceBreach: 'Geo Fence Breach',
     geofenceEnter: 'Geofence Enter',
     geofenceExit: 'Geofence Exit',
     maintenance: 'Maintenance',
+    maintenanceDueSoon: 'Maintenance Due Soon',
+    maintenanceOverdue: 'Maintenance Overdue',
+    documentExpiringSoon: 'Document Expiring Soon',
+    documentExpired: 'Document Expired',
+    queuedCommandSent: 'Command Sent',
 };
 
 const ROUTINE_EVENT_TYPES = new Set([
@@ -561,7 +566,7 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                     title:
                         message ??
                         event.alarm ??
-                        eventTypeLabels[event.eventType] ??
+                        getEventTypeLabel(event.eventType) ??
                         event.eventType,
                     logTime: event.logTime,
                     clearedAt: event.acknowledgedAt ?? null,

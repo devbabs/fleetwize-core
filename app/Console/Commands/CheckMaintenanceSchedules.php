@@ -2,12 +2,18 @@
 
 namespace App\Console\Commands;
 
+use App\Events\VehicleAlarmRecorded;
+use App\Jobs\SendMaintenanceAlertNotification;
 use App\Models\MaintenanceAlert;
 use App\Models\MaintenanceRecord;
 use App\Models\MaintenanceSchedule;
+use App\Models\VehicleAlarm;
+use App\Services\SystemLogService;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class CheckMaintenanceSchedules extends Command
 {
@@ -132,15 +138,57 @@ class CheckMaintenanceSchedules extends Command
             }
 
             $statusLabel = $isOverdue ? 'Overdue' : 'Due Soon';
+            $alarmType = $isOverdue ? 'maintenanceOverdue' : 'maintenanceDueSoon';
+            $description = 'Maintenance alert: ' . implode(', ', $reasons) . '.';
 
-            MaintenanceAlert::create([
+            $alert = MaintenanceAlert::create([
                 'vehicle_id' => $vehicle->id,
                 'maintenance_schedule_id' => $schedule->id,
                 'title' => "{$schedule->name} {$statusLabel}",
-                'description' => 'Maintenance alert: ' . implode(', ', $reasons) . '.',
+                'description' => $description,
                 'alerted_at' => now(),
                 'acknowledged' => false,
             ]);
+
+            $alarm = VehicleAlarm::create([
+                'vehicle_id' => $vehicle->id,
+                'alarm_type' => $alarmType,
+                'alarm_description' => strtoupper("{$schedule->name} {$statusLabel}") . ' — ' . implode(', ', $reasons),
+                'description' => "Schedule #{$schedule->id} | Alert #{$alert->id}",
+                'latitude' => $vehicle->trackerState?->latitude,
+                'longitude' => $vehicle->trackerState?->longitude,
+                'gps_time' => now(),
+            ]);
+
+            try {
+                app(SystemLogService::class)->log(
+                    event: $isOverdue ? 'maintenance.overdue' : 'maintenance.due_soon',
+                    description: "{$vehicle->license_plate}: {$alarm->alarm_description}",
+                    subject: $schedule,
+                    metadata: [
+                        'vehicle_id' => $vehicle->id,
+                        'maintenance_schedule_id' => $schedule->id,
+                        'maintenance_alert_id' => $alert->id,
+                        'alarm_id' => $alarm->id,
+                    ],
+                    company: $vehicle->company,
+                    category: 'maintenance',
+                    severity: $isOverdue ? 'critical' : 'warning',
+                );
+            } catch (Throwable $e) {
+                Log::warning('Failed to write maintenance alert audit log.', ['error' => $e->getMessage()]);
+            }
+
+            try {
+                broadcast(new VehicleAlarmRecorded($vehicle, $alarm));
+            } catch (Throwable $e) {
+                Log::warning('Failed to broadcast maintenance alarm.', [
+                    'vehicle_id' => $vehicle->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
+            SendMaintenanceAlertNotification::dispatch($alert->id, $isOverdue);
         }
 
         $this->info('Maintenance schedules checked.');
