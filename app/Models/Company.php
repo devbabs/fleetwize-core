@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
@@ -87,9 +88,11 @@ class Company extends Model
     /**
      * @return HasManyThrough<User, CompanyUser, $this>
      */
-    public function users(): HasManyThrough
+    public function users(): BelongsToMany
     {
-        return $this->hasManyThrough(User::class, CompanyUser::class);
+        return $this->belongsToMany(User::class, 'company_users')
+            ->withPivot(['id', 'role', 'role_id', 'is_contact_person'])
+            ->withTimestamps();
     }
 
     /**

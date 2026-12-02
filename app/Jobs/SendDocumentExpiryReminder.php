@@ -38,8 +38,12 @@ class SendDocumentExpiryReminder implements ShouldQueue
 
     public function handle(KudiSmsService $sms): void
     {
-        $doc = VehicleDocument::with(['vehicle.company.users', 'vehicle.driver', 'vehicle.trackerState', 'document'])
-            ->find($this->vehicleDocumentId);
+        $doc = VehicleDocument::with([
+            'vehicle.company',
+            'vehicle.currentAssignment.companyUser.user',
+            'vehicle.trackerState',
+            'document',
+        ])->find($this->vehicleDocumentId);
 
         if (! $doc || ! $doc->vehicle) {
             return;
@@ -83,14 +87,17 @@ class SendDocumentExpiryReminder implements ShouldQueue
             ]);
         }
 
-        // 1. Resolve Admin / Fleet Manager recipients for this company
-        $managers = $vehicle->company?->users()
-            ->whereIn('role', ['admin', 'company_admin', 'fleet_manager'])
-            ->get() ?? collect();
+        // 1. Resolve Admin / Fleet Manager recipients via company_users (where `role` lives)
+        $managers = $vehicle->company?->companyUsers()
+            ->whereIn('role', ['admin', 'company_admin', 'fleet-manager', 'fleet_manager'])
+            ->with('user')
+            ->get()
+            ->pluck('user')
+            ->filter() ?? collect();
 
         // 2. Include assigned driver for 7d, 3d, and expired milestones
         $includeDriver = in_array($this->milestone, ['7_days', '3_days', 'expired'], true);
-        $driver = $includeDriver ? $vehicle->driver : null;
+        $driver = $includeDriver ? $vehicle->currentAssignment?->companyUser?->user : null;
 
         $recipients = $managers->when($driver, fn ($c) => $c->push($driver))->unique('id');
 

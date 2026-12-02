@@ -34,7 +34,7 @@ class CheckDocumentExpiries extends Command
         VehicleDocument::query()
             ->whereNotNull('expires_at')
             ->whereDate('expires_at', '<=', $today->copy()->addDays(30))
-            ->with(['vehicle.company.users', 'vehicle.driver', 'document'])
+            ->with(['vehicle.company', 'vehicle.currentAssignment.companyUser.user', 'document'])
             ->chunkById(100, function ($documents) use ($today) {
                 foreach ($documents as $doc) {
                     $expiryDate = Carbon::parse($doc->expires_at, 'Africa/Lagos')->startOfDay();

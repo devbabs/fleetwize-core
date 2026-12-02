@@ -2,8 +2,12 @@
 
 namespace App\Jobs;
 
+use App\Mail\MaintenanceAlertMail;
+use App\Models\MaintenanceAlert;
+use App\Services\KudiSmsService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Mail;
 
 class SendMaintenanceAlertNotification implements ShouldQueue
 {
@@ -30,9 +34,12 @@ class SendMaintenanceAlertNotification implements ShouldQueue
         $scheduleName = $alert->schedule?->name ?? 'Scheduled service';
         $statusLabel = $this->isOverdue ? 'OVERDUE' : 'DUE SOON';
 
-        $recipients = $vehicle->company?->users()
-            ->whereIn('role', ['admin', 'company_admin', 'fleet_manager'])
+        $recipients = $vehicle->company?->companyUsers()
+            ->whereIn('role', ['admin', 'company_admin', 'fleet-manager', 'fleet_manager'])
+            ->with('user')
             ->get()
+            ->pluck('user')
+            ->filter()
             ->unique('id') ?? collect();
 
         foreach ($recipients as $user) {
