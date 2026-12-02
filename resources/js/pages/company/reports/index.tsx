@@ -1,6 +1,7 @@
 import { Head } from '@inertiajs/react';
 import {
     AlertTriangle,
+    Banknote,
     Calendar,
     FileSpreadsheet,
     FileText,
@@ -55,6 +56,7 @@ interface ReportDefinition {
     requiresDateRange: boolean;
     supportsVehicleFilter: boolean;
     supportsFleetStatusFilters?: boolean;
+    supportsAlarmFilters?: boolean;
 }
 
 const AVAILABLE_REPORTS: ReportDefinition[] = [
@@ -62,17 +64,27 @@ const AVAILABLE_REPORTS: ReportDefinition[] = [
         id: 'fleet-summary',
         title: 'Fleet Status & CAN Diagnostics',
         description:
-            'Live snapshot of vehicle status, CAN odometer, fuel level, battery voltage, coolant temp, and open DTC faults.',
+            'Live snapshot of vehicle status, CAN odometer, fuel tank litres/%, battery voltage, open alarms, and DTC faults.',
         icon: Truck,
         requiresDateRange: false,
         supportsVehicleFilter: false,
         supportsFleetStatusFilters: true,
     },
     {
+        id: 'alarms',
+        title: 'Alarms, Breaches & Compliance Alerts',
+        description:
+            'Full audit of geofence breaches, low fuel alerts, maintenance due/overdue, document expiries, and CAN faults.',
+        icon: AlertTriangle,
+        requiresDateRange: true,
+        supportsVehicleFilter: true,
+        supportsAlarmFilters: true,
+    },
+    {
         id: 'trips',
         title: 'Trip & Journey Report',
         description:
-            'Start/stop addresses, distance (km), driving duration, idle minutes, speeds, and per-trip safety grades.',
+            'Start/stop addresses, distance (km), driving duration, idle minutes, fuel burned, speeds, and trip grades.',
         icon: MapPin,
         requiresDateRange: true,
         supportsVehicleFilter: true,
@@ -87,15 +99,6 @@ const AVAILABLE_REPORTS: ReportDefinition[] = [
         supportsVehicleFilter: true,
     },
     {
-        id: 'alarms',
-        title: 'Alarm & Security Log',
-        description:
-            'Historical alerts with severity levels: overspeed, overheating, low battery, geofence breaches, and unplugs.',
-        icon: AlertTriangle,
-        requiresDateRange: true,
-        supportsVehicleFilter: true,
-    },
-    {
         id: 'idle-utilization',
         title: 'Utilization & Idle Waste Report',
         description:
@@ -106,18 +109,27 @@ const AVAILABLE_REPORTS: ReportDefinition[] = [
     },
     {
         id: 'fuel',
-        title: 'Fuel & Spend Report',
+        title: 'Fuel Reconciliation & Efficiency',
         description:
-            'Refueling logs, total litres dispensed, cost per litre, total fuel spend (₦), and odometer readings.',
+            'Purchased receipts vs CAN burned fuel variance, fuel economy (km/L), idle loss (₦), and refueling log.',
         icon: Fuel,
         requiresDateRange: true,
         supportsVehicleFilter: true,
     },
     {
-        id: 'maintenance',
-        title: 'Maintenance & Health Compliance',
+        id: 'expenses',
+        title: 'Operating Expenses & Fleet TCO',
         description:
-            'Current odometer, open diagnostic faults, and scheduled or completed service entries per vehicle.',
+            'Non-fuel operating spend paired with fuel costs and distance driven for per-vehicle TCO and Cost/km (₦).',
+        icon: Banknote,
+        requiresDateRange: true,
+        supportsVehicleFilter: true,
+    },
+    {
+        id: 'maintenance',
+        title: 'Maintenance & Document Compliance',
+        description:
+            'Active maintenance schedules (overdue/due soon/healthy) and vehicle compliance document expiry audit.',
         icon: Wrench,
         requiresDateRange: false,
         supportsVehicleFilter: true,
@@ -138,6 +150,8 @@ export default function ReportsIndex({
         category: 'all',
         status: 'all',
         connectivity: 'all',
+        alarm_category: 'all',
+        alarm_status: 'all',
         vehicle_id: 'all',
         from: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
             .toISOString()
@@ -167,13 +181,24 @@ export default function ReportsIndex({
         ) {
             params.set('vehicle_id', filters.vehicle_id);
         }
-        if (filters.category !== 'all')
+        if (filters.category !== 'all') {
             params.set('category', filters.category);
+        }
 
         if (selectedReport.supportsFleetStatusFilters) {
             if (filters.status !== 'all') params.set('status', filters.status);
-            if (filters.connectivity !== 'all')
+            if (filters.connectivity !== 'all') {
                 params.set('connectivity', filters.connectivity);
+            }
+        }
+
+        if (selectedReport.supportsAlarmFilters) {
+            if (filters.alarm_category !== 'all') {
+                params.set('alarm_category', filters.alarm_category);
+            }
+            if (filters.alarm_status !== 'all') {
+                params.set('alarm_status', filters.alarm_status);
+            }
         }
 
         const query = params.toString();
@@ -278,6 +303,84 @@ export default function ReportsIndex({
                                             }))
                                         }
                                     />
+                                </div>
+                            </div>
+                        )}
+
+                        {selectedReport?.supportsAlarmFilters && (
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="grid gap-2">
+                                    <Label>Alert Category</Label>
+                                    <Select
+                                        value={filters.alarm_category}
+                                        onValueChange={(val) =>
+                                            setFilters((f) => ({
+                                                ...f,
+                                                alarm_category: val,
+                                            }))
+                                        }
+                                    >
+                                        <SelectTrigger className="w-full">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent
+                                            position="popper"
+                                            className="z-[9999] max-h-60"
+                                        >
+                                            <SelectItem value="all">
+                                                All Alert Types
+                                            </SelectItem>
+                                            <SelectItem value="geofence">
+                                                Geofence Breaches
+                                            </SelectItem>
+                                            <SelectItem value="fuel">
+                                                Low Fuel Alerts
+                                            </SelectItem>
+                                            <SelectItem value="compliance">
+                                                Maintenance &amp; Documents
+                                            </SelectItem>
+                                            <SelectItem value="diagnostics">
+                                                CAN Engine Health
+                                            </SelectItem>
+                                            <SelectItem value="behavior">
+                                                Driving Behavior
+                                            </SelectItem>
+                                            <SelectItem value="security">
+                                                Security &amp; Tamper
+                                            </SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+
+                                <div className="grid gap-2">
+                                    <Label>Resolution Status</Label>
+                                    <Select
+                                        value={filters.alarm_status}
+                                        onValueChange={(val) =>
+                                            setFilters((f) => ({
+                                                ...f,
+                                                alarm_status: val,
+                                            }))
+                                        }
+                                    >
+                                        <SelectTrigger className="w-full">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent
+                                            position="popper"
+                                            className="z-[9999]"
+                                        >
+                                            <SelectItem value="all">
+                                                All Alerts
+                                            </SelectItem>
+                                            <SelectItem value="active">
+                                                Active / Unresolved
+                                            </SelectItem>
+                                            <SelectItem value="resolved">
+                                                Acknowledged / Resolved
+                                            </SelectItem>
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                             </div>
                         )}
