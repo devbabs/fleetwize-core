@@ -71,6 +71,8 @@ Route::domain('{company_slug}.'.config('fleetwize.tenant_domain'))->group(functi
             ->name('company.vehicles.maintenance-records.store');
 
         Route::get('/fuel', [FuelController::class, 'index'])->name('fuel.index');
+        Route::post('/fuel', [FuelController::class, 'store'])->name('fuel.store');
+        Route::delete('/fuel/{fuelEntry}', [FuelController::class, 'destroy'])->name('fuel.destroy');
         Route::get('/expenses', [ExpenseController::class, 'index'])->name('expenses.index');
 
         Route::get('/alarms', [AlarmController::class, 'index'])->name('alarms.index');

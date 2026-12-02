@@ -45,32 +45,27 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class VehicleFuelEntry extends Model
 {
     use Auditable;
+
     protected function casts(): array
     {
         return [
             'date' => 'date',
+            'litres' => 'float',
+            'price_per_litre' => 'float',
+            'meter_reading' => 'float',
         ];
     }
 
-    /**
-     * @return BelongsTo<Vehicle, $this>
-     */
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
     }
 
-    /**
-     * @return BelongsTo<Vendor, $this>
-     */
     public function vendor(): BelongsTo
     {
         return $this->belongsTo(Vendor::class);
     }
 
-    /**
-     * @return BelongsTo<Company, $this>
-     */
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);

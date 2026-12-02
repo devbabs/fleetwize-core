@@ -4,9 +4,14 @@ namespace App\Http\Controllers\Company;
 
 use App\Http\Controllers\Company\Concerns\ResolvesCompany;
 use App\Http\Controllers\Controller;
+use App\Models\Vehicle;
 use App\Models\VehicleFuelEntry;
+use App\Models\Vendor;
+use Carbon\Carbon;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -14,38 +19,357 @@ class FuelController extends Controller
 {
     use ResolvesCompany;
 
+    // Average stationary engine idle consumption (L/hour) used when CAN idle delta isn't isolated
+    private const IDLE_LITRES_PER_HOUR = 1.5;
+
+    // Fallback Naira/L price if no receipts have been logged in the selected period
+    private const DEFAULT_PRICE_PER_LITRE = 1200.0;
+
     public function index(Request $request): Response
     {
         $company = $this->currentCompany($request);
 
-        $entries = VehicleFuelEntry::query()
+        $range = $request->string('range', '30d')->toString();
+        if (! in_array($range, ['7d', '30d', '90d', 'all'], true)) {
+            $range = '30d';
+        }
+
+        $vehicleId = $request->integer('vehicle_id') ?: null;
+
+        $startDate = match ($range) {
+            '7d' => Carbon::today()->subDays(6),
+            '30d' => Carbon::today()->subDays(29),
+            '90d' => Carbon::today()->subDays(89),
+            default => null,
+        };
+
+        $vehicles = Vehicle::query()
             ->where('company_id', $company->id)
-            ->with('vehicle:id,license_plate,make,model')
+            ->with('trackerState:vehicle_id,odometer,fuel_level,fuel_level_percent,reported_at')
+            ->orderBy('license_plate')
+            ->get(['id', 'license_plate', 'make', 'model', 'mileage']);
+
+        $scopedVehicleIds = $vehicleId
+            ? $vehicles->where('id', $vehicleId)->pluck('id')->all()
+            : $vehicles->pluck('id')->all();
+
+        // 1. Paginated Manual Fuel Receipts Ledger
+        $entriesQuery = VehicleFuelEntry::query()
+            ->where('company_id', $company->id)
+            ->with(['vehicle:id,license_plate,make,model', 'vendor:id,name'])
+            ->when($vehicleId, fn ($q) => $q->where('vehicle_id', $vehicleId))
+            ->when($startDate, fn ($q) => $q->whereDate('date', '>=', $startDate->toDateString()));
+
+        $entries = (clone $entriesQuery)
             ->latest('date')
+            ->latest('id')
             ->paginate(15)
             ->withQueryString()
             ->through(fn (VehicleFuelEntry $entry) => [
                 'id' => $entry->id,
-                'vehicle' => $entry->vehicle->license_plate ?? '—',
-                'date' => $entry->date->toIso8601String(),
-                'litres' => $entry->litres,
-                'pricePerLitre' => $entry->price_per_litre,
-                'total' => $entry->litres * $entry->price_per_litre,
-                'meterReading' => $entry->meter_reading,
+                'vehicleId' => $entry->vehicle_id,
+                'vehicle' => $entry->vehicle?->license_plate ?? '—',
+                'vehicleLabel' => trim("{$entry->vehicle?->make} {$entry->vehicle?->model}") ?: null,
+                'vendor' => $entry->vendor?->name,
+                'reference' => $entry->reference,
+                'date' => $entry->date?->toIso8601String(),
+                'litres' => round((float) $entry->litres, 1),
+                'pricePerLitre' => round((float) $entry->price_per_litre, 2),
+                'total' => round((float) ($entry->litres * $entry->price_per_litre), 2),
+                'meterReading' => $entry->meter_reading !== null ? round((float) $entry->meter_reading, 1) : null,
             ]);
 
-        $totals = DB::table('vehicle_fuel_entries')
+        // 2. Manual Receipts Aggregates (overall + per-vehicle + daily)
+        $receiptTotals = DB::table('vehicle_fuel_entries')
             ->where('company_id', $company->id)
-            ->selectRaw('COALESCE(SUM(litres), 0) as total_litres, COALESCE(SUM(litres * price_per_litre), 0) as total_cost, COUNT(*) as entries_count')
+            ->when($vehicleId, fn ($q) => $q->where('vehicle_id', $vehicleId))
+            ->when($startDate, fn ($q) => $q->whereDate('date', '>=', $startDate->toDateString()))
+            ->selectRaw('
+                COALESCE(SUM(litres), 0) as total_litres,
+                COALESCE(SUM(litres * price_per_litre), 0) as total_cost,
+                COUNT(*) as entries_count
+            ')
             ->first();
+
+        $purchasedLitres = round((float) ($receiptTotals->total_litres ?? 0), 1);
+        $totalCost = round((float) ($receiptTotals->total_cost ?? 0), 2);
+        $entriesCount = (int) ($receiptTotals->entries_count ?? 0);
+        $avgPricePerLitre = $purchasedLitres > 0
+            ? round($totalCost / $purchasedLitres, 2)
+            : self::DEFAULT_PRICE_PER_LITRE;
+
+        $receiptsByVehicle = DB::table('vehicle_fuel_entries')
+            ->where('company_id', $company->id)
+            ->when($vehicleId, fn ($q) => $q->where('vehicle_id', $vehicleId))
+            ->when($startDate, fn ($q) => $q->whereDate('date', '>=', $startDate->toDateString()))
+            ->groupBy('vehicle_id')
+            ->selectRaw('
+                vehicle_id,
+                COALESCE(SUM(litres), 0) as purchased_litres,
+                COALESCE(SUM(litres * price_per_litre), 0) as spend,
+                COUNT(*) as refuels_count
+            ')
+            ->get()
+            ->keyBy('vehicle_id');
+
+        // 3. Telematics Trip Aggregates (CAN fuel burned, distance, idle time, behavior)
+        $tripBaseQuery = DB::table('vehicle_trips')
+            ->whereIn('vehicle_id', empty($scopedVehicleIds) ? [0] : $scopedVehicleIds)
+            ->when($startDate, fn ($q) => $q->where('start_time', '>=', $startDate->copy()->startOfDay()));
+
+        $tripTotals = (clone $tripBaseQuery)
+            ->selectRaw('
+                COALESCE(SUM(distance_km), 0) as total_distance_km,
+                COALESCE(SUM(fuel_consumed), 0) as burned_litres,
+                COALESCE(SUM(idle_minutes), 0) as total_idle_minutes,
+                COALESCE(SUM(harsh_acceleration_events), 0) as total_harsh_accel,
+                COALESCE(SUM(overspeed_events), 0) as total_overspeed
+            ')
+            ->first();
+
+        $totalDistanceKm = round((float) ($tripTotals->total_distance_km ?? 0), 1);
+        $burnedLitres = round((float) ($tripTotals->burned_litres ?? 0), 1);
+        $totalIdleMinutes = (int) ($tripTotals->total_idle_minutes ?? 0);
+
+        // Use telematics burned fuel for km/L when available; otherwise fall back to purchased litres
+        $effectiveFuelForEconomy = $burnedLitres > 0 ? $burnedLitres : $purchasedLitres;
+        $fleetKmPerLitre = ($effectiveFuelForEconomy > 0 && $totalDistanceKm > 0)
+            ? round($totalDistanceKm / $effectiveFuelForEconomy, 2)
+            : null;
+
+        $costPerKm = ($totalCost > 0 && $totalDistanceKm > 0)
+            ? round($totalCost / $totalDistanceKm, 2)
+            : null;
+
+        // Variance = Purchased Receipts - Telematics Fuel Burned (positive = potential over-billing / leakage)
+        $varianceLitres = ($purchasedLitres > 0 && $burnedLitres > 0)
+            ? round($purchasedLitres - $burnedLitres, 1)
+            : null;
+
+        $idleWasteLitres = round(($totalIdleMinutes / 60) * self::IDLE_LITRES_PER_HOUR, 1);
+        $idleWasteCost = round($idleWasteLitres * $avgPricePerLitre, 2);
+
+        // 4. Per-Vehicle Efficiency & Reconciliation Breakdown (FM-01 & FM-02)
+        $tripsByVehicle = (clone $tripBaseQuery)
+            ->groupBy('vehicle_id')
+            ->selectRaw('
+                vehicle_id,
+                COALESCE(SUM(distance_km), 0) as distance_km,
+                COALESCE(SUM(fuel_consumed), 0) as burned_litres,
+                COALESCE(SUM(idle_minutes), 0) as idle_minutes,
+                COALESCE(SUM(harsh_acceleration_events), 0) as harsh_accel,
+                COALESCE(SUM(overspeed_events), 0) as overspeed
+            ')
+            ->get()
+            ->keyBy('vehicle_id');
+
+        $vehicleBreakdown = $vehicles
+            ->when($vehicleId, fn ($col) => $col->where('id', $vehicleId))
+            ->map(function (Vehicle $v) use ($receiptsByVehicle, $tripsByVehicle, $avgPricePerLitre) {
+                $r = $receiptsByVehicle->get($v->id);
+                $t = $tripsByVehicle->get($v->id);
+
+                $vPurchased = round((float) ($r->purchased_litres ?? 0), 1);
+                $vSpend = round((float) ($r->spend ?? 0), 2);
+                $vDistance = round((float) ($t->distance_km ?? 0), 1);
+                $vBurned = round((float) ($t->burned_litres ?? 0), 1);
+                $vIdleMins = (int) ($t->idle_minutes ?? 0);
+
+                $vFuelUsed = $vBurned > 0 ? $vBurned : $vPurchased;
+                $vKmPerL = ($vFuelUsed > 0 && $vDistance > 0)
+                    ? round($vDistance / $vFuelUsed, 2)
+                    : null;
+
+                $vCostPerKm = ($vSpend > 0 && $vDistance > 0)
+                    ? round($vSpend / $vDistance, 2)
+                    : null;
+
+                $vVariance = ($vPurchased > 0 && $vBurned > 0)
+                    ? round($vPurchased - $vBurned, 1)
+                    : null;
+
+                $vIdleLitres = round(($vIdleMins / 60) * self::IDLE_LITRES_PER_HOUR, 1);
+
+                return [
+                    'id' => $v->id,
+                    'plate' => $v->license_plate ?? "Vehicle #{$v->id}",
+                    'label' => trim("{$v->make} {$v->model}") ?: '—',
+                    'purchasedLitres' => $vPurchased,
+                    'burnedLitres' => $vBurned,
+                    'varianceLitres' => $vVariance,
+                    'spend' => $vSpend,
+                    'distanceKm' => $vDistance,
+                    'kmPerLitre' => $vKmPerL,
+                    'costPerKm' => $vCostPerKm,
+                    'idleMinutes' => $vIdleMins,
+                    'idleWasteCost' => round($vIdleLitres * $avgPricePerLitre, 2),
+                    'liveFuelLitres' => $v->trackerState?->fuel_level !== null
+                        ? round((float) $v->trackerState->fuel_level, 1)
+                        : null,
+                    'liveFuelPercent' => $v->trackerState?->fuel_level_percent !== null
+                        ? (int) $v->trackerState->fuel_level_percent
+                        : null,
+                ];
+            })
+            ->filter(fn ($row) => $row['purchasedLitres'] > 0 || $row['burnedLitres'] > 0 || $row['distanceKm'] > 0 || $row['liveFuelLitres'] !== null)
+            ->sortByDesc('spend')
+            ->values();
+
+        // 5. Daily Trend Chart Data (Purchased vs Burned Litres & Spend)
+        $chartStart = $startDate ?? Carbon::today()->subDays(29);
+
+        $dailyReceipts = DB::table('vehicle_fuel_entries')
+            ->where('company_id', $company->id)
+            ->when($vehicleId, fn ($q) => $q->where('vehicle_id', $vehicleId))
+            ->whereDate('date', '>=', $chartStart->toDateString())
+            ->groupByRaw('DATE(date)')
+            ->selectRaw('DATE(date) as day, COALESCE(SUM(litres), 0) as purchased, COALESCE(SUM(litres * price_per_litre), 0) as spend')
+            ->get()
+            ->keyBy('day');
+
+        $dailyTrips = DB::table('vehicle_trips')
+            ->whereIn('vehicle_id', empty($scopedVehicleIds) ? [0] : $scopedVehicleIds)
+            ->where('start_time', '>=', $chartStart->copy()->startOfDay())
+            ->groupByRaw('DATE(start_time)')
+            ->selectRaw('DATE(start_time) as day, COALESCE(SUM(fuel_consumed), 0) as burned, COALESCE(SUM(distance_km), 0) as distance')
+            ->get()
+            ->keyBy('day');
+
+        $dailyChart = [];
+        $cursor = $chartStart->copy();
+        $today = Carbon::today();
+        while ($cursor->lte($today)) {
+            $key = $cursor->toDateString();
+            $rDay = $dailyReceipts->get($key);
+            $tDay = $dailyTrips->get($key);
+
+            $dailyChart[] = [
+                'date' => $cursor->format('M d'),
+                'purchasedLitres' => round((float) ($rDay->purchased ?? 0), 1),
+                'burnedLitres' => round((float) ($tDay->burned ?? 0), 1),
+                'spend' => round((float) ($rDay->spend ?? 0), 0),
+            ];
+            $cursor->addDay();
+        }
+
+        // 6. FM-03 Driver Behavior Cost-Saving Insights
+        $driverInsights = DB::table('vehicle_trips')
+            ->join('company_users', 'vehicle_trips.company_user_id', '=', 'company_users.id')
+            ->join('users', 'company_users.user_id', '=', 'users.id')
+            ->whereIn('vehicle_trips.vehicle_id', empty($scopedVehicleIds) ? [0] : $scopedVehicleIds)
+            ->when($startDate, fn ($q) => $q->where('vehicle_trips.start_time', '>=', $startDate->copy()->startOfDay()))
+            ->groupBy('company_users.id', 'users.name')
+            ->selectRaw('
+                company_users.id as driver_id,
+                users.name as driver_name,
+                COALESCE(SUM(vehicle_trips.distance_km), 0) as distance_km,
+                COALESCE(SUM(vehicle_trips.fuel_consumed), 0) as burned_litres,
+                COALESCE(SUM(vehicle_trips.idle_minutes), 0) as idle_minutes,
+                COALESCE(SUM(vehicle_trips.harsh_acceleration_events), 0) as harsh_accel,
+                COALESCE(SUM(vehicle_trips.overspeed_events), 0) as overspeed
+            ')
+            ->orderByDesc('idle_minutes')
+            ->limit(5)
+            ->get()
+            ->map(function ($row) use ($avgPricePerLitre) {
+                $idleMins = (int) $row->idle_minutes;
+                $idleLitres = round(($idleMins / 60) * self::IDLE_LITRES_PER_HOUR, 1);
+                $idleCost = round($idleLitres * $avgPricePerLitre, 0);
+                $dist = round((float) $row->distance_km, 1);
+                $burned = round((float) $row->burned_litres, 1);
+
+                return [
+                    'driverId' => (int) $row->driver_id,
+                    'driverName' => $row->driver_name,
+                    'distanceKm' => $dist,
+                    'kmPerLitre' => ($burned > 0 && $dist > 0) ? round($dist / $burned, 2) : null,
+                    'idleMinutes' => $idleMins,
+                    'idleWasteLitres' => $idleLitres,
+                    'idleWasteCost' => $idleCost,
+                    'harshAccelEvents' => (int) $row->harsh_accel,
+                    'overspeedEvents' => (int) $row->overspeed,
+                ];
+            })
+            ->values();
+
+        $vendors = Vendor::query()
+            ->where('company_id', $company->id)
+            ->orderBy('name')
+            ->get(['id', 'name']);
 
         return Inertia::render('company/fuel/index', [
             'entries' => $entries,
-            'summary' => [
-                'totalLitres' => round((float) $totals->total_litres, 1),
-                'totalCost' => round((float) $totals->total_cost, 2),
-                'entriesCount' => (int) $totals->entries_count,
+            'filters' => [
+                'range' => $range,
+                'vehicleId' => $vehicleId,
             ],
+            'vehicles' => $vehicles->map(fn (Vehicle $v) => [
+                'id' => $v->id,
+                'plate' => $v->license_plate ?? "Vehicle #{$v->id}",
+                'label' => trim("{$v->make} {$v->model}"),
+                'currentOdometer' => $v->trackerState?->odometer ?? $v->mileage,
+            ]),
+            'vendors' => $vendors,
+            'summary' => [
+                'totalCost' => $totalCost,
+                'purchasedLitres' => $purchasedLitres,
+                'burnedLitres' => $burnedLitres,
+                'varianceLitres' => $varianceLitres,
+                'avgPricePerLitre' => $avgPricePerLitre,
+                'entriesCount' => $entriesCount,
+                'totalDistanceKm' => $totalDistanceKm,
+                'fleetKmPerLitre' => $fleetKmPerLitre,
+                'costPerKm' => $costPerKm,
+                'totalIdleMinutes' => $totalIdleMinutes,
+                'idleWasteLitres' => $idleWasteLitres,
+                'idleWasteCost' => $idleWasteCost,
+            ],
+            'dailyChart' => $dailyChart,
+            'vehicleBreakdown' => $vehicleBreakdown,
+            'driverInsights' => $driverInsights,
         ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $company = $this->currentCompany($request);
+
+        $validated = $request->validate([
+            'vehicle_id' => [
+                'required',
+                'integer',
+                Rule::exists('vehicles', 'id')->where('company_id', $company->id),
+            ],
+            'vendor_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('vendors', 'id')->where('company_id', $company->id),
+            ],
+            'date' => ['required', 'date'],
+            'litres' => ['required', 'numeric', 'min:0.1', 'max:5000'],
+            'price_per_litre' => ['required', 'numeric', 'min:1', 'max:100000'],
+            'meter_reading' => ['nullable', 'numeric', 'min:0'],
+            'reference' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        VehicleFuelEntry::create([
+            'company_id' => $company->id,
+            ...$validated,
+        ]);
+
+        return back()->with('success', 'Fuel entry logged successfully.');
+    }
+
+    public function destroy(Request $request, string $company_slug, int $fuelEntry): RedirectResponse
+    {
+        $company = $this->currentCompany($request);
+
+        $entry = VehicleFuelEntry::query()
+            ->where('company_id', $company->id)
+            ->findOrFail($fuelEntry);
+
+        $entry->delete();
+
+        return back()->with('success', 'Fuel entry deleted.');
     }
 }
