@@ -131,10 +131,16 @@ class FuelController extends Controller
         $burnedLitres = round((float) ($tripTotals->burned_litres ?? 0), 1);
         $totalIdleMinutes = (int) ($tripTotals->total_idle_minutes ?? 0);
 
-        // Use telematics burned fuel for km/L when available; otherwise fall back to purchased litres
+        // Scope numerator distance to CAN-equipped trips when burned fuel is present
+        $canDistanceKm = round((float) (clone $tripBaseQuery)
+            ->where('fuel_consumed', '>', 0)
+            ->sum('distance_km'), 1);
+
         $effectiveFuelForEconomy = $burnedLitres > 0 ? $burnedLitres : $purchasedLitres;
-        $fleetKmPerLitre = ($effectiveFuelForEconomy > 0 && $totalDistanceKm > 0)
-            ? round($totalDistanceKm / $effectiveFuelForEconomy, 2)
+        $effectiveDistanceForEconomy = $burnedLitres > 0 ? $canDistanceKm : $totalDistanceKm;
+
+        $fleetKmPerLitre = ($effectiveFuelForEconomy > 0 && $effectiveDistanceForEconomy > 0)
+            ? round($effectiveDistanceForEconomy / $effectiveFuelForEconomy, 2)
             : null;
 
         $costPerKm = ($totalCost > 0 && $totalDistanceKm > 0)
