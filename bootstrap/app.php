@@ -1,6 +1,7 @@
 <?php
 
 use App\Console\Commands\AggregateDriverScores;
+use App\Console\Commands\BackfillTripAddresses;
 use App\Console\Commands\CalculateTripScores;
 use App\Console\Commands\CheckDocumentExpiries;
 use App\Console\Commands\CheckMaintenanceSchedules;
@@ -82,6 +83,11 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command(
             AggregateDriverScores::class
         )->hourly();
+
+        $schedule->command(BackfillTripAddresses::class, ['--days' => 7])
+            ->hourly()
+            ->withoutOverlapping()
+            ->runInBackground();
 
         $schedule->command(CheckMaintenanceSchedules::class)
             ->everyFifteenMinutes();
