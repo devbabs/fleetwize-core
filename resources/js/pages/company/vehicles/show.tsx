@@ -21,6 +21,7 @@ import {
     resolveEventDefinition,
     type AlarmDefinition,
 } from '@/lib/alarm-definition';
+import {usePermission} from '@/hooks/use-permission';
 
 type Trip = {
     id: number;
@@ -269,7 +270,12 @@ return <Badge variant="secondary">Medium</Badge>;
 }
 
 function AcknowledgeButton({ faultId }: { faultId: number }) {
+    const { can } = usePermission();
     const [loading, setLoading] = useState(false);
+
+    if (!can('alarms.acknowledge')) {
+        return null;
+    }
 
     return (
         <Button
@@ -410,6 +416,8 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
             (event) => event.eventType === eventTypeFilter
         );
     }, [vehicle.events, eventTypeFilter]);
+
+    const { can } = usePermission();
 
     const startEditingSchedule = (schedule: MaintenanceScheduleItem) => {
         setEditingScheduleId(schedule.id);
@@ -1493,96 +1501,101 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                         </CardHeader>
 
                         <CardContent>
-                            <form
-                                onSubmit={handleSaveSchedule}
-                                className="grid grid-cols-1 gap-4 sm:grid-cols-5"
-                            >
-                                <div>
-                                    <label className="text-xs font-medium text-muted-foreground">
-                                        Maintenance Name
-                                    </label>
-                                    <input
-                                        type="text"
-                                        className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                                        value={scheduleForm.data.name}
-                                        onChange={(e) => scheduleForm.setData('name', e.target.value)}
-                                        placeholder="e.g. Oil Change"
-                                        required
-                                    />
-                                </div>
+                            {can('maintenance.manage_schedules') ? (
+                                <form
+                                    onSubmit={handleSaveSchedule}
+                                    className="grid grid-cols-1 gap-4 sm:grid-cols-5"
+                                >
+                                    
+                                    <div>
+                                        <label className="text-xs font-medium text-muted-foreground">
+                                            Maintenance Name
+                                        </label>
+                                        <input
+                                            type="text"
+                                            className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
+                                            value={scheduleForm.data.name}
+                                            onChange={(e) => scheduleForm.setData('name', e.target.value)}
+                                            placeholder="e.g. Oil Change"
+                                            required
+                                        />
+                                    </div>
 
-                                <div>
-                                    <label className="text-xs font-medium text-muted-foreground">
-                                        Distance Interval (km)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                                        value={scheduleForm.data.distance_interval_km}
-                                        onChange={(e) =>
-                                            scheduleForm.setData('distance_interval_km', e.target.value)
-                                        }
-                                        min={1}
-                                        placeholder="5000"
-                                    />
-                                </div>
+                                    <div>
+                                        <label className="text-xs font-medium text-muted-foreground">
+                                            Distance Interval (km)
+                                        </label>
+                                        <input
+                                            type="number"
+                                            className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
+                                            value={scheduleForm.data.distance_interval_km}
+                                            onChange={(e) =>
+                                                scheduleForm.setData('distance_interval_km', e.target.value)
+                                            }
+                                            min={1}
+                                            placeholder="5000"
+                                        />
+                                    </div>
 
-                                <div>
-                                    <label className="text-xs font-medium text-muted-foreground">
-                                        Time Interval (Days)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                                        value={scheduleForm.data.time_interval_days}
-                                        onChange={(e) =>
-                                            scheduleForm.setData('time_interval_days', e.target.value)
-                                        }
-                                        min={1}
-                                        placeholder="180"
-                                    />
-                                </div>
+                                    <div>
+                                        <label className="text-xs font-medium text-muted-foreground">
+                                            Time Interval (Days)
+                                        </label>
+                                        <input
+                                            type="number"
+                                            className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
+                                            value={scheduleForm.data.time_interval_days}
+                                            onChange={(e) =>
+                                                scheduleForm.setData('time_interval_days', e.target.value)
+                                            }
+                                            min={1}
+                                            placeholder="180"
+                                        />
+                                    </div>
 
-                                <div>
-                                    <label className="text-xs font-medium text-muted-foreground">
-                                        Baseline Odometer (km)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                                        value={scheduleForm.data.baseline_odometer_km}
-                                        onChange={(e) =>
-                                            scheduleForm.setData('baseline_odometer_km', e.target.value)
-                                        }
-                                        min={0}
-                                        required
-                                    />
-                                </div>
+                                    <div>
+                                        <label className="text-xs font-medium text-muted-foreground">
+                                            Baseline Odometer (km)
+                                        </label>
+                                        <input
+                                            type="number"
+                                            className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
+                                            value={scheduleForm.data.baseline_odometer_km}
+                                            onChange={(e) =>
+                                                scheduleForm.setData('baseline_odometer_km', e.target.value)
+                                            }
+                                            min={0}
+                                            required
+                                        />
+                                    </div>
 
-                                <div className="flex items-end gap-2">
-                                    <Button
-                                        type="submit"
-                                        disabled={scheduleForm.processing}
-                                        className="w-full"
-                                    >
-                                        {editingScheduleId !== null ? 'Update Schedule' : 'Save Schedule'}
-                                    </Button>
-                                    {editingScheduleId !== null ? (
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            onClick={cancelEditingSchedule}
-                                        >
-                                            Cancel
-                                        </Button>
-                                    ) : null}
-                                </div>
-                                {scheduleForm.errors.distance_interval_km && (
-                                    <p className="text-xs text-destructive">
-                                        {scheduleForm.errors.distance_interval_km}
-                                    </p>
-                                )}
-                            </form>
+                                    <div className="flex items-end gap-2">
+                                        {can('maintenance.manage_schedules') ? (
+                                            <Button
+                                                type="submit"
+                                                disabled={scheduleForm.processing}
+                                                className="w-full"
+                                            >
+                                                {editingScheduleId !== null ? 'Update Schedule' : 'Save Schedule'}
+                                            </Button>
+                                        ) : null}
+                                        {editingScheduleId !== null ? (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                onClick={cancelEditingSchedule}
+                                            >
+                                                Cancel
+                                            </Button>
+                                        ) : null}
+                                    </div>
+                                    {scheduleForm.errors.distance_interval_km && (
+                                        <p className="text-xs text-destructive">
+                                            {scheduleForm.errors.distance_interval_km}
+                                        </p>
+                                    )}
+                                </form>
+                            ) : null}
                             {Object.keys(scheduleForm.errors).length > 0 && (
                                 <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
                                     {Object.entries(scheduleForm.errors).map(([field, message]) => (
@@ -1687,7 +1700,7 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                                                             );
                                                         }
 
-                                                        return (
+                                                        return can('maintenance.log_service') ? (
                                                             <Button
                                                                 type="button"
                                                                 size="sm"
@@ -1695,9 +1708,11 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                                                                 disabled={isBusy}
                                                                 onClick={() => handleCompleteService(schedule)}
                                                             >
-                                                                {processingScheduleId === schedule.id ? 'Logging...' : 'Log Service'}
+                                                                {processingScheduleId === schedule.id
+                                                                    ? 'Logging...'
+                                                                    : 'Log Service'}
                                                             </Button>
-                                                        );
+                                                        ) : null;
                                                     })()}
                                                 </div>
                                             </td>
@@ -1790,16 +1805,18 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                                 </p>
                             </div>
 
-                            <Button
-                                onClick={() => {
-                                    resetDocument();
-                                    setDocumentDialogOpen(true);
-                                }}
-                                className="bg-brand-navy text-white hover:bg-brand-navy/90 dark:bg-brand-green dark:text-brand-navy"
-                            >
-                                <Plus className="size-4" />
-                                Add document
-                            </Button>
+                            {can('documents.create') ? (
+                                <Button
+                                    onClick={() => {
+                                        resetDocument();
+                                        setDocumentDialogOpen(true);
+                                    }}
+                                    className="bg-brand-navy text-white hover:bg-brand-navy/90 dark:bg-brand-green dark:text-brand-navy"
+                                >
+                                    <Plus className="size-4" />
+                                    Add document
+                                </Button>
+                            ) : null}
                         </div>
 
                         <div className="overflow-x-auto">
@@ -1851,138 +1868,140 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                         </div>
                     </Card>
 
-                    <Dialog open={documentDialogOpen} onOpenChange={setDocumentDialogOpen}>
-                        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-                            <DialogHeader>
-                                <DialogTitle>Add vehicle document</DialogTitle>
-                            </DialogHeader>
+                    {can('documents.create') ? (
+                        <Dialog open={documentDialogOpen} onOpenChange={setDocumentDialogOpen}>
+                            <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+                                <DialogHeader>
+                                    <DialogTitle>Add vehicle document</DialogTitle>
+                                </DialogHeader>
 
-                            <form onSubmit={submitDocument} className="space-y-4">
-                                {/* Document Type */}
-                                <div className="grid gap-2">
-                                    <Label htmlFor="document_id">Document type</Label>
-
-                                    <Select
-                                        value={documentData.document_id ? String(documentData.document_id) : ''}
-                                        onValueChange={(value) =>
-                                            setDocumentData('document_id', Number(value))
-                                        }
-                                    >
-                                        <SelectTrigger id="document_id" className="w-full">
-                                            <SelectValue placeholder="Select document type" />
-                                        </SelectTrigger>
-
-                                        <SelectContent className="z-[9999]">
-                                            {(documentOptions ?? [])
-                                                .filter((document) => document.title !== 'Driver License')
-                                                .map((document) => (
-                                                    <SelectItem
-                                                        key={document.id}
-                                                        value={String(document.id)}
-                                                    >
-                                                        {document.title}
-                                                    </SelectItem>
-                                                ))}
-                                        </SelectContent>
-                                    </Select>
-
-                                    {documentErrors.document_id ? (
-                                        <p className="text-xs text-destructive">
-                                            {documentErrors.document_id}
-                                        </p>
-                                    ) : null}
-                                </div>
-
-                                {/* Document Number / ID */}
-                                <div className="grid gap-2">
-                                    <Label htmlFor="document_number">
-                                        Document ID / Number
-                                    </Label>
-
-                                    <Input
-                                        id="document_number"
-                                        placeholder="e.g. INS-2026-001234"
-                                        value={documentData.document_number}
-                                        onChange={(e) =>
-                                            setDocumentData('document_number', e.target.value)
-                                        }
-                                    />
-
-                                    {documentErrors.document_number ? (
-                                        <p className="text-xs text-destructive">
-                                            {documentErrors.document_number}
-                                        </p>
-                                    ) : null}
-                                </div>
-
-                                {/* Dates */}
-                                <div className="grid grid-cols-2 gap-4">
+                                <form onSubmit={submitDocument} className="space-y-4">
+                                    {/* Document Type */}
                                     <div className="grid gap-2">
-                                        <Label htmlFor="last_renewed_at">
-                                            Last renewed
-                                        </Label>
+                                        <Label htmlFor="document_id">Document type</Label>
 
-                                        <Input
-                                            id="last_renewed_at"
-                                            type="date"
-                                            value={documentData.last_renewed_at}
-                                            onChange={(e) =>
-                                                setDocumentData(
-                                                    'last_renewed_at',
-                                                    e.target.value,
-                                                )
+                                        <Select
+                                            value={documentData.document_id ? String(documentData.document_id) : ''}
+                                            onValueChange={(value) =>
+                                                setDocumentData('document_id', Number(value))
                                             }
-                                        />
+                                        >
+                                            <SelectTrigger id="document_id" className="w-full">
+                                                <SelectValue placeholder="Select document type" />
+                                            </SelectTrigger>
 
-                                        {documentErrors.last_renewed_at ? (
+                                            <SelectContent className="z-[9999]">
+                                                {(documentOptions ?? [])
+                                                    .filter((document) => document.title !== 'Driver License')
+                                                    .map((document) => (
+                                                        <SelectItem
+                                                            key={document.id}
+                                                            value={String(document.id)}
+                                                        >
+                                                            {document.title}
+                                                        </SelectItem>
+                                                    ))}
+                                            </SelectContent>
+                                        </Select>
+
+                                        {documentErrors.document_id ? (
                                             <p className="text-xs text-destructive">
-                                                {documentErrors.last_renewed_at}
+                                                {documentErrors.document_id}
                                             </p>
                                         ) : null}
                                     </div>
 
+                                    {/* Document Number / ID */}
                                     <div className="grid gap-2">
-                                        <Label htmlFor="expires_at">
-                                            Expiry date
+                                        <Label htmlFor="document_number">
+                                            Document ID / Number
                                         </Label>
 
                                         <Input
-                                            id="expires_at"
-                                            type="date"
-                                            value={documentData.expires_at}
+                                            id="document_number"
+                                            placeholder="e.g. INS-2026-001234"
+                                            value={documentData.document_number}
                                             onChange={(e) =>
-                                                setDocumentData('expires_at', e.target.value)
+                                                setDocumentData('document_number', e.target.value)
                                             }
                                         />
 
-                                        {documentErrors.expires_at ? (
+                                        {documentErrors.document_number ? (
                                             <p className="text-xs text-destructive">
-                                                {documentErrors.expires_at}
+                                                {documentErrors.document_number}
                                             </p>
                                         ) : null}
                                     </div>
-                                </div>
 
-                                <DialogFooter>
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        onClick={() => setDocumentDialogOpen(false)}
-                                    >
-                                        Cancel
-                                    </Button>
+                                    {/* Dates */}
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div className="grid gap-2">
+                                            <Label htmlFor="last_renewed_at">
+                                                Last renewed
+                                            </Label>
 
-                                    <Button
-                                        type="submit"
-                                        loading={documentProcessing}
-                                        className="bg-brand-navy text-white hover:bg-brand-navy/90 dark:bg-brand-green dark:text-brand-navy"
-                                    >
-                                        Save document
-                                    </Button>
-                                </DialogFooter>
-                            </form>
-                        </DialogContent>
-                    </Dialog>
+                                            <Input
+                                                id="last_renewed_at"
+                                                type="date"
+                                                value={documentData.last_renewed_at}
+                                                onChange={(e) =>
+                                                    setDocumentData(
+                                                        'last_renewed_at',
+                                                        e.target.value,
+                                                    )
+                                                }
+                                            />
+
+                                            {documentErrors.last_renewed_at ? (
+                                                <p className="text-xs text-destructive">
+                                                    {documentErrors.last_renewed_at}
+                                                </p>
+                                            ) : null}
+                                        </div>
+
+                                        <div className="grid gap-2">
+                                            <Label htmlFor="expires_at">
+                                                Expiry date
+                                            </Label>
+
+                                            <Input
+                                                id="expires_at"
+                                                type="date"
+                                                value={documentData.expires_at}
+                                                onChange={(e) =>
+                                                    setDocumentData('expires_at', e.target.value)
+                                                }
+                                            />
+
+                                            {documentErrors.expires_at ? (
+                                                <p className="text-xs text-destructive">
+                                                    {documentErrors.expires_at}
+                                                </p>
+                                            ) : null}
+                                        </div>
+                                    </div>
+
+                                    <DialogFooter>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            onClick={() => setDocumentDialogOpen(false)}
+                                        >
+                                            Cancel
+                                        </Button>
+
+                                        <Button
+                                            type="submit"
+                                            loading={documentProcessing}
+                                            className="bg-brand-navy text-white hover:bg-brand-navy/90 dark:bg-brand-green dark:text-brand-navy"
+                                        >
+                                            Save document
+                                        </Button>
+                                    </DialogFooter>
+                                </form>
+                            </DialogContent>
+                        </Dialog>
+                    ) : null}
                 </>
 
             ) : null}

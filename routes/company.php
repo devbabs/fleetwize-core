@@ -169,6 +169,9 @@ Route::domain('{company_slug}.'.config('fleetwize.tenant_domain'))->group(functi
         Route::get('/system-logs', [SystemLogController::class, 'index'])
             ->middleware('permission:system_logs.view')
             ->name('system-logs.index');
+        Route::get('/system-logs/export', [SystemLogController::class, 'export'])
+            ->middleware('permission:system_logs.view')
+            ->name('system-logs.export');
 
         Route::get('/roles', [RoleController::class, 'index'])
             ->middleware('permission:roles.view')

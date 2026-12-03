@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { usePermission } from '@/hooks/use-permission';
 import CompanyLayout from '@/layouts/company/company-layout';
 
 type CompanyProfile = {
@@ -22,6 +23,9 @@ type StaffRow = {
 };
 
 export default function CompanySettings({ companyProfile, staff }: { companyProfile: CompanyProfile; staff: StaffRow[] }) {
+    const { can } = usePermission();
+    const canManage = can('company_settings.manage');
+
     const { data, setData, patch, processing, errors } = useForm({
         name: companyProfile.name,
         email: companyProfile.email ?? '',
@@ -41,41 +45,45 @@ export default function CompanySettings({ companyProfile, staff }: { companyProf
                     <form
                         onSubmit={(e) => {
                             e.preventDefault();
-                            patch('/settings');
+                            if (canManage) {
+                                patch('/settings');
+                            }
                         }}
                         className="space-y-4"
                     >
                         <div className="grid gap-2">
                             <Label htmlFor="name">Company name</Label>
-                            <Input id="name" value={data.name} onChange={(e) => setData('name', e.target.value)} />
+                            <Input id="name" disabled={!canManage} value={data.name} onChange={(e) => setData('name', e.target.value)} />
                             {errors.name ? <p className="text-xs text-destructive">{errors.name}</p> : null}
                         </div>
 
                         <div className="grid gap-2">
                             <Label htmlFor="email">Email</Label>
-                            <Input id="email" type="email" value={data.email} onChange={(e) => setData('email', e.target.value)} />
+                            <Input id="email" type="email" disabled={!canManage} value={data.email} onChange={(e) => setData('email', e.target.value)} />
                             {errors.email ? <p className="text-xs text-destructive">{errors.email}</p> : null}
                         </div>
 
                         <div className="grid gap-2">
                             <Label htmlFor="phone">Phone</Label>
-                            <Input id="phone" value={data.phone} onChange={(e) => setData('phone', e.target.value)} />
+                            <Input id="phone" disabled={!canManage} value={data.phone} onChange={(e) => setData('phone', e.target.value)} />
                             {errors.phone ? <p className="text-xs text-destructive">{errors.phone}</p> : null}
                         </div>
 
                         <div className="grid gap-2">
                             <Label htmlFor="website">Website</Label>
-                            <Input id="website" value={data.website} onChange={(e) => setData('website', e.target.value)} />
+                            <Input id="website" disabled={!canManage} value={data.website} onChange={(e) => setData('website', e.target.value)} />
                             {errors.website ? <p className="text-xs text-destructive">{errors.website}</p> : null}
                         </div>
 
-                        <Button
-                            type="submit"
-                            loading={processing}
-                            className="bg-brand-navy text-white hover:bg-brand-navy/90 dark:bg-brand-green dark:text-brand-navy"
-                        >
-                            Save changes
-                        </Button>
+                        {canManage ? (
+                            <Button
+                                type="submit"
+                                loading={processing}
+                                className="bg-brand-navy text-white hover:bg-brand-navy/90 dark:bg-brand-green dark:text-brand-navy"
+                            >
+                                Save changes
+                            </Button>
+                        ) : null}
                     </form>
                 </CardContent>
             </Card>

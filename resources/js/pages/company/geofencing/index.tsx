@@ -24,6 +24,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import CompanyLayout from '@/layouts/company/company-layout';
 import { cn } from '@/lib/utils';
+import {usePermission} from '@/hooks/use-permission';
 
 type RuleType = 'authorized' | 'restricted' | 'monitor';
 
@@ -562,6 +563,7 @@ export default function GeofencingIndex({
     const [selectedVehicleFilter, setSelectedVehicleFilter] = useState<string>('');
     const [acknowledgingId, setAcknowledgingId] = useState<number | null>(null);
     const [referenceVehicles, setReferenceVehicles] = useState<ReferenceVehicle[]>([]);
+    const { can } = usePermission();
 
     useEffect(() => {
         let cancelled = false;
@@ -701,7 +703,7 @@ export default function GeofencingIndex({
                                             fillOpacity: geofence.isActive ? 0.15 : 0.05,
                                             dashArray: geofence.isActive ? undefined : '6 6',
                                         }}
-                                        eventHandlers={{ click: () => setEditing(geofence) }}
+                                        eventHandlers={{ click: () => can('geofences.update') && setEditing(geofence) }}
                                     >
                                         <leaflet.Popup>
                                             {geofence.name} ({RULE_META[geofence.ruleType].label})
@@ -716,7 +718,7 @@ export default function GeofencingIndex({
                                             fillOpacity: geofence.isActive ? 0.15 : 0.05,
                                             dashArray: geofence.isActive ? undefined : '6 6',
                                         }}
-                                        eventHandlers={{ click: () => setEditing(geofence) }}
+                                        eventHandlers={{ click: () => can('geofences.update') && setEditing(geofence) }}
                                     >
                                         <leaflet.Popup>
                                             {geofence.name} ({RULE_META[geofence.ruleType].label})
@@ -791,12 +793,16 @@ export default function GeofencingIndex({
                                         </td>
                                         <td className="px-5 py-3 text-right">
                                             <div className="flex justify-end gap-2">
-                                                <Button size="sm" variant="outline" onClick={() => setEditing(geofence)}>
-                                                    Edit
-                                                </Button>
-                                                <Button size="sm" variant="outline" onClick={() => setDeleting(geofence)}>
-                                                    <Trash2 className="size-4 text-destructive" />
-                                                </Button>
+                                                {can('geofences.update') ? (
+                                                    <Button size="sm" variant="outline" onClick={() => setEditing(geofence)}>
+                                                        Edit
+                                                    </Button>
+                                                ) : null}
+                                                {can('geofences.delete') ? (
+                                                    <Button size="sm" variant="outline" onClick={() => setDeleting(geofence)}>
+                                                        <Trash2 className="size-4 text-destructive" />
+                                                    </Button>
+                                                ) : null}
                                             </div>
                                         </td>
                                     </tr>
@@ -849,7 +855,7 @@ export default function GeofencingIndex({
                                         <td className="px-5 py-3 text-right whitespace-nowrap">
                                             {ev.acknowledgedAt ? (
                                                 <span className="text-xs text-muted-foreground">Acknowledged</span>
-                                            ) : (
+                                            ) : can('alarms.acknowledge') ? (
                                                 <Button
                                                     size="sm"
                                                     variant={ev.isBreach ? 'destructive' : 'outline'}
@@ -858,7 +864,7 @@ export default function GeofencingIndex({
                                                 >
                                                     Acknowledge
                                                 </Button>
-                                            )}
+                                            ) : null}
                                         </td>
                                     </tr>
                                 ))}
@@ -876,7 +882,13 @@ export default function GeofencingIndex({
                 </Card>
             </div>
 
-            <CreateGeofenceDialog shape={drawnShape} vehicleOptions={vehicleOptions} onOpenChange={(open) => !open && setDrawnShape(null)} />
+            {can('geofences.create') ? (
+                <CreateGeofenceDialog
+                    shape={drawnShape}
+                    vehicleOptions={vehicleOptions}
+                    onOpenChange={(open) => !open && setDrawnShape(null)}
+                />
+            ) : null}
             <EditGeofenceDialog geofence={editing} vehicleOptions={vehicleOptions} onOpenChange={(open) => !open && setEditing(null)} />
 
             <Dialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(null)}>

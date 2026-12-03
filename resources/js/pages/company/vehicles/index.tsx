@@ -23,6 +23,7 @@ import { useVehicleLiveUpdates } from '@/hooks/use-vehicle-live-updates';
 import type { VehicleLiveUpdate } from '@/hooks/use-vehicle-live-updates';
 import CompanyLayout from '@/layouts/company/company-layout';
 import type { Paginated } from '@/types/pagination';
+import {usePermission} from '@/hooks/use-permission';
 
 type VehicleRow = {
     id: number;
@@ -342,6 +343,7 @@ export default function VehiclesIndex({ vehicles }: { vehicles: Paginated<Vehicl
     const [importOpen, setImportOpen] = useState(false);
     const [deleteInFlight, setDeleteInFlight] = useState(false);
     const [liveOverrides, setLiveOverrides] = useState<Record<number, VehicleLiveUpdate>>({});
+    const { can } = usePermission();
 
     // Keyed by id rather than replacing `vehicles.data` wholesale, so
     // paginating (which re-fetches `vehicles` as a fresh Inertia prop)
@@ -369,26 +371,32 @@ return;
         <CompanyLayout title="Vehicles">
             <Head title="Vehicles" />
 
+            // Top toolbar (lines 372–388)
             <div className="flex flex-wrap items-center justify-end gap-2">
-                <Button variant="outline" onClick={() => setImportOpen(true)}>
-                    <Upload className="size-4" />
-                    Bulk upload
-                </Button>
-                <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-                    <DialogTrigger asChild>
-                        <Button className="bg-brand-navy text-white hover:bg-brand-navy/90 dark:bg-brand-green dark:text-brand-navy">
-                            <Plus className="size-4" />
-                            Add vehicle
-                        </Button>
-                    </DialogTrigger>
-                    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
-                        <DialogHeader>
-                            <DialogTitle>Add vehicle</DialogTitle>
-                            <DialogDescription>Vehicle details for your fleet. Tracker attachment is optional here.</DialogDescription>
-                        </DialogHeader>
-                        <VehicleForm initial={emptyForm} endpoint="/vehicles" method="post" onDone={() => setCreateOpen(false)} />
-                    </DialogContent>
-                </Dialog>
+                {can('vehicles.import') ? (
+                    <Button variant="outline" onClick={() => setImportOpen(true)}>
+                        <Upload className="size-4" />
+                        Bulk upload
+                    </Button>
+                ) : null}
+
+                {can('vehicles.create') ? (
+                    <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+                        <DialogTrigger asChild>
+                            <Button className="bg-brand-navy text-white hover:bg-brand-navy/90 dark:bg-brand-green dark:text-brand-navy">
+                                <Plus className="size-4" />
+                                Add vehicle
+                            </Button>
+                        </DialogTrigger>
+                        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+                            <DialogHeader>
+                                <DialogTitle>Add vehicle</DialogTitle>
+                                <DialogDescription>Vehicle details for your fleet. Tracker attachment is optional here.</DialogDescription>
+                            </DialogHeader>
+                            <VehicleForm initial={emptyForm} endpoint="/vehicles" method="post" onDone={() => setCreateOpen(false)} />
+                        </DialogContent>
+                    </Dialog>
+                ) : null}
             </div>
 
             <Card className="overflow-hidden py-0">
@@ -435,12 +443,16 @@ return;
                                     </td>
                                     <td className="px-6 py-3 text-right">
                                         <div className="flex justify-end gap-2">
-                                            <Button size="sm" variant="outline" onClick={() => setEditing(vehicle)}>
-                                                Edit
-                                            </Button>
-                                            <Button size="sm" variant="outline" onClick={() => setDeleting(vehicle)}>
-                                                <Trash2 className="size-4 text-destructive" />
-                                            </Button>
+                                            {can('vehicles.update') ? (
+                                                <Button size="sm" variant="outline" onClick={() => setEditing(vehicle)}>
+                                                    Edit
+                                                </Button>
+                                            ) : null}
+                                            {can('vehicles.delete') ? (
+                                                <Button size="sm" variant="outline" onClick={() => setDeleting(vehicle)}>
+                                                    <Trash2 className="size-4 text-destructive" />
+                                                </Button>
+                                            ) : null}
                                         </div>
                                     </td>
                                 </tr>

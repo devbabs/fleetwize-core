@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/select';
 import CompanyLayout from '@/layouts/company/company-layout';
 import type { Paginated } from '@/types/pagination';
+import { usePermission } from '@/hooks/use-permission';
 
 type ExpenseEntry = {
     id: number;
@@ -183,6 +184,8 @@ export default function ExpensesIndex({
         router.delete(`/expenses/${id}`, { preserveScroll: true });
     };
 
+    const { can } = usePermission();
+
     return (
         <CompanyLayout title="Expenses & Fleet TCO">
             <Head title="Expenses & Fleet TCO" />
@@ -254,186 +257,188 @@ export default function ExpensesIndex({
                     </Select>
                 </div>
 
-                <Dialog open={openLogDialog} onOpenChange={setOpenLogDialog}>
-                    <DialogTrigger asChild>
-                        <Button className="gap-2">
-                            <Plus className="size-4" />
-                            Log Expense
-                        </Button>
-                    </DialogTrigger>
-                    <DialogContent>
-                        <form onSubmit={submitExpense} className="space-y-4">
-                            <DialogHeader>
-                                <DialogTitle>Log Fleet Expense</DialogTitle>
-                                <DialogDescription>
-                                    Record a non-fuel vehicle cost (maintenance, repairs, insurance, permits, or parts).
-                                </DialogDescription>
-                            </DialogHeader>
+                {can('expenses.create') ? (
+                    <Dialog open={openLogDialog} onOpenChange={setOpenLogDialog}>
+                        <DialogTrigger asChild>
+                            <Button className="gap-2">
+                                <Plus className="size-4" />
+                                Log Expense
+                            </Button>
+                        </DialogTrigger>
+                        <DialogContent>
+                            <form onSubmit={submitExpense} className="space-y-4">
+                                <DialogHeader>
+                                    <DialogTitle>Log Fleet Expense</DialogTitle>
+                                    <DialogDescription>
+                                        Record a non-fuel vehicle cost (maintenance, repairs, insurance, permits, or parts).
+                                    </DialogDescription>
+                                </DialogHeader>
 
-                            <div className="grid gap-4 sm:grid-cols-2">
-                                <div className="space-y-1.5 sm:col-span-2">
-                                    <Label>Vehicle</Label>
-                                    <Select
-                                        value={form.data.vehicle_id}
-                                        onValueChange={(v) => form.setData('vehicle_id', v)}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue placeholder="Select vehicle" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {vehicles.map((v) => (
-                                                <SelectItem key={v.id} value={String(v.id)}>
-                                                    {v.plate} {v.label ? `— ${v.label}` : ''}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                    {form.errors.vehicle_id ? (
-                                        <p className="text-xs text-destructive">{form.errors.vehicle_id}</p>
-                                    ) : null}
-                                </div>
-
-                                <div className="space-y-1.5">
-                                    <Label>Category</Label>
-                                    <Select
-                                        value={form.data.expense_type}
-                                        onValueChange={(v) => form.setData('expense_type', v)}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue placeholder="Category" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {expenseTypes.map((t) => (
-                                                <SelectItem key={t.value} value={t.value}>
-                                                    {t.label}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="exp-amount">Amount (₦)</Label>
-                                    <Input
-                                        id="exp-amount"
-                                        type="number"
-                                        step="0.01"
-                                        placeholder="e.g. 45000"
-                                        value={form.data.amount}
-                                        onChange={(e) => form.setData('amount', e.target.value)}
-                                        required
-                                    />
-                                    {form.errors.amount ? (
-                                        <p className="text-xs text-destructive">{form.errors.amount}</p>
-                                    ) : null}
-                                </div>
-
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="exp-date">Expense Date</Label>
-                                    <Input
-                                        id="exp-date"
-                                        type="date"
-                                        value={form.data.date}
-                                        onChange={(e) => form.setData('date', e.target.value)}
-                                        required
-                                    />
-                                </div>
-
-                                {vendors.length > 0 ? (
-                                    <div className="space-y-1.5">
-                                        <Label>Vendor / Workshop</Label>
+                                <div className="grid gap-4 sm:grid-cols-2">
+                                    <div className="space-y-1.5 sm:col-span-2">
+                                        <Label>Vehicle</Label>
                                         <Select
-                                            value={form.data.vendor_id || 'none'}
-                                            onValueChange={(v) => form.setData('vendor_id', v === 'none' ? '' : v)}
+                                            value={form.data.vehicle_id}
+                                            onValueChange={(v) => form.setData('vehicle_id', v)}
                                         >
                                             <SelectTrigger>
-                                                <SelectValue placeholder="Optional vendor" />
+                                                <SelectValue placeholder="Select vehicle" />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                <SelectItem value="none">Unspecified</SelectItem>
-                                                {vendors.map((vendor) => (
-                                                    <SelectItem key={vendor.id} value={String(vendor.id)}>
-                                                        {vendor.name}
+                                                {vehicles.map((v) => (
+                                                    <SelectItem key={v.id} value={String(v.id)}>
+                                                        {v.plate} {v.label ? `— ${v.label}` : ''}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                        {form.errors.vehicle_id ? (
+                                            <p className="text-xs text-destructive">{form.errors.vehicle_id}</p>
+                                        ) : null}
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label>Category</Label>
+                                        <Select
+                                            value={form.data.expense_type}
+                                            onValueChange={(v) => form.setData('expense_type', v)}
+                                        >
+                                            <SelectTrigger>
+                                                <SelectValue placeholder="Category" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {expenseTypes.map((t) => (
+                                                    <SelectItem key={t.value} value={t.value}>
+                                                        {t.label}
                                                     </SelectItem>
                                                 ))}
                                             </SelectContent>
                                         </Select>
                                     </div>
-                                ) : null}
 
-                                <div className="flex items-center gap-2 pt-2 sm:col-span-2">
-                                    <Checkbox
-                                        id="exp-recurring"
-                                        checked={form.data.is_recurring}
-                                        onCheckedChange={(checked) =>
-                                            form.setData('is_recurring', Boolean(checked))
-                                        }
-                                    />
-                                    <Label htmlFor="exp-recurring" className="cursor-pointer font-normal">
-                                        Recurring commitment (e.g. monthly insurance, permit, or subscription)
-                                    </Label>
-                                </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="exp-amount">Amount (₦)</Label>
+                                        <Input
+                                            id="exp-amount"
+                                            type="number"
+                                            step="0.01"
+                                            placeholder="e.g. 45000"
+                                            value={form.data.amount}
+                                            onChange={(e) => form.setData('amount', e.target.value)}
+                                            required
+                                        />
+                                        {form.errors.amount ? (
+                                            <p className="text-xs text-destructive">{form.errors.amount}</p>
+                                        ) : null}
+                                    </div>
 
-                                {form.data.is_recurring ? (
-                                    <>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="exp-date">Expense Date</Label>
+                                        <Input
+                                            id="exp-date"
+                                            type="date"
+                                            value={form.data.date}
+                                            onChange={(e) => form.setData('date', e.target.value)}
+                                            required
+                                        />
+                                    </div>
+
+                                    {vendors.length > 0 ? (
                                         <div className="space-y-1.5">
-                                            <Label>Frequency</Label>
+                                            <Label>Vendor / Workshop</Label>
                                             <Select
-                                                value={form.data.recurring_frequency}
-                                                onValueChange={(v) => form.setData('recurring_frequency', v)}
+                                                value={form.data.vendor_id || 'none'}
+                                                onValueChange={(v) => form.setData('vendor_id', v === 'none' ? '' : v)}
                                             >
                                                 <SelectTrigger>
-                                                    <SelectValue />
+                                                    <SelectValue placeholder="Optional vendor" />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="daily">Daily</SelectItem>
-                                                    <SelectItem value="weekly">Weekly</SelectItem>
-                                                    <SelectItem value="monthly">Monthly</SelectItem>
-                                                    <SelectItem value="yearly">Yearly</SelectItem>
+                                                    <SelectItem value="none">Unspecified</SelectItem>
+                                                    {vendors.map((vendor) => (
+                                                        <SelectItem key={vendor.id} value={String(vendor.id)}>
+                                                            {vendor.name}
+                                                        </SelectItem>
+                                                    ))}
                                                 </SelectContent>
                                             </Select>
                                         </div>
+                                    ) : null}
 
-                                        <div className="space-y-1.5">
-                                            <Label htmlFor="exp-end-date">End Date (Optional)</Label>
-                                            <Input
-                                                id="exp-end-date"
-                                                type="date"
-                                                value={form.data.recurring_end_date}
-                                                onChange={(e) =>
-                                                    form.setData('recurring_end_date', e.target.value)
-                                                }
-                                            />
-                                        </div>
-                                    </>
-                                ) : null}
+                                    <div className="flex items-center gap-2 pt-2 sm:col-span-2">
+                                        <Checkbox
+                                            id="exp-recurring"
+                                            checked={form.data.is_recurring}
+                                            onCheckedChange={(checked) =>
+                                                form.setData('is_recurring', Boolean(checked))
+                                            }
+                                        />
+                                        <Label htmlFor="exp-recurring" className="cursor-pointer font-normal">
+                                            Recurring commitment (e.g. monthly insurance, permit, or subscription)
+                                        </Label>
+                                    </div>
 
-                                <div className="space-y-1.5 sm:col-span-2">
-                                    <Label htmlFor="exp-notes">Notes / Receipt Details</Label>
-                                    <Input
-                                        id="exp-notes"
-                                        placeholder="Invoice #, part replaced, or description"
-                                        value={form.data.notes}
-                                        onChange={(e) => form.setData('notes', e.target.value)}
-                                    />
+                                    {form.data.is_recurring ? (
+                                        <>
+                                            <div className="space-y-1.5">
+                                                <Label>Frequency</Label>
+                                                <Select
+                                                    value={form.data.recurring_frequency}
+                                                    onValueChange={(v) => form.setData('recurring_frequency', v)}
+                                                >
+                                                    <SelectTrigger>
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="daily">Daily</SelectItem>
+                                                        <SelectItem value="weekly">Weekly</SelectItem>
+                                                        <SelectItem value="monthly">Monthly</SelectItem>
+                                                        <SelectItem value="yearly">Yearly</SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+
+                                            <div className="space-y-1.5">
+                                                <Label htmlFor="exp-end-date">End Date (Optional)</Label>
+                                                <Input
+                                                    id="exp-end-date"
+                                                    type="date"
+                                                    value={form.data.recurring_end_date}
+                                                    onChange={(e) =>
+                                                        form.setData('recurring_end_date', e.target.value)
+                                                    }
+                                                />
+                                            </div>
+                                        </>
+                                    ) : null}
+
+                                    <div className="space-y-1.5 sm:col-span-2">
+                                        <Label htmlFor="exp-notes">Notes / Receipt Details</Label>
+                                        <Input
+                                            id="exp-notes"
+                                            placeholder="Invoice #, part replaced, or description"
+                                            value={form.data.notes}
+                                            onChange={(e) => form.setData('notes', e.target.value)}
+                                        />
+                                    </div>
                                 </div>
-                            </div>
 
-                            <DialogFooter>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => setOpenLogDialog(false)}
-                                >
-                                    Cancel
-                                </Button>
-                                <Button type="submit" disabled={form.processing}>
-                                    Save Expense
-                                </Button>
-                            </DialogFooter>
-                        </form>
-                    </DialogContent>
-                </Dialog>
+                                <DialogFooter>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        onClick={() => setOpenLogDialog(false)}
+                                    >
+                                        Cancel
+                                    </Button>
+                                    <Button type="submit" disabled={form.processing}>
+                                        Save Expense
+                                    </Button>
+                                </DialogFooter>
+                            </form>
+                        </DialogContent>
+                    </Dialog>
+                ) : null}
             </div>
 
             {/* 4 TCO & Operating Expense KPI Cards */}
@@ -635,15 +640,17 @@ export default function ExpensesIndex({
                                         {[expense.vendor, expense.notes].filter(Boolean).join(' · ') || '—'}
                                     </td>
                                     <td className="px-6 py-3 text-right">
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            onClick={() => deleteExpense(expense.id)}
-                                            title="Delete expense"
-                                        >
-                                            <Trash2 className="size-4 text-muted-foreground hover:text-destructive" />
-                                        </Button>
+                                        {can('expenses.delete') ? (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                onClick={() => deleteExpense(expense.id)}
+                                                title="Delete expense"
+                                            >
+                                                <Trash2 className="size-4 text-muted-foreground hover:text-destructive" />
+                                            </Button>
+                                        ) : null}
                                     </td>
                                 </tr>
                             ))}

@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import CompanyLayout from '@/layouts/company/company-layout';
 import type { Paginated } from '@/types/pagination';
 import { Button } from '@/components/ui/button';
+import { usePermission } from '@/hooks/use-permission';
 
 type MaintenanceEntry = {
     id: number;
@@ -60,6 +61,8 @@ function formatDateTime(value: string | null) {
 }
 
 function OverdueTable({ entries }: { entries: MaintenanceEntry[] }) {
+    const { can } = usePermission();
+
     return (
         <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -100,14 +103,16 @@ function OverdueTable({ entries }: { entries: MaintenanceEntry[] }) {
                             {/* 2. Your <td> goes right here as the last column of the row */}
                             <td className="px-6 py-3 text-right">
                                 <div className="flex items-center justify-end gap-2">
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={() => handleLogService(entry)}
-                                    >
-                                        Log Service
-                                    </Button>
+                                    {can('maintenance.log_service') ? (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => handleLogService(entry)}
+                                        >
+                                            Log Service
+                                        </Button>
+                                    ) : null}
                                     <Button asChild size="sm" variant="ghost">
                                         <Link href={`/vehicles/${entry.vehicleId}`}>
                                             View Vehicle

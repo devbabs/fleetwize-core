@@ -45,6 +45,7 @@ import {
 } from '@/components/ui/select';
 import CompanyLayout from '@/layouts/company/company-layout';
 import type { Paginated } from '@/types/pagination';
+import { usePermission } from '@/hooks/use-permission';
 
 type FuelEntry = {
     id: number;
@@ -211,6 +212,8 @@ export default function FuelIndex({
         }
         router.delete(`/fuel/${id}`, { preserveScroll: true });
     };
+    
+    const { can } = usePermission();
 
     return (
         <CompanyLayout title="Fuel Monitoring">
@@ -254,141 +257,143 @@ export default function FuelIndex({
                     </Select>
                 </div>
 
-                <Dialog open={openLogDialog} onOpenChange={setOpenLogDialog}>
-                    <DialogTrigger asChild>
-                        <Button className="gap-2">
-                            <Plus className="size-4" />
-                            Log Fuel Receipt
-                        </Button>
-                    </DialogTrigger>
-                    <DialogContent>
-                        <form onSubmit={submitFuelEntry} className="space-y-4">
-                            <DialogHeader>
-                                <DialogTitle>Log Fuel Receipt</DialogTitle>
-                                <DialogDescription>
-                                    Record a refueling transaction to reconcile against vehicle CAN/GPS telemetry.
-                                </DialogDescription>
-                            </DialogHeader>
+                {can('fuel.create') ? (
+                    <Dialog open={openLogDialog} onOpenChange={setOpenLogDialog}>
+                        <DialogTrigger asChild>
+                            <Button className="gap-2">
+                                <Plus className="size-4" />
+                                Log Fuel Receipt
+                            </Button>
+                        </DialogTrigger>
+                        <DialogContent>
+                            <form onSubmit={submitFuelEntry} className="space-y-4">
+                                <DialogHeader>
+                                    <DialogTitle>Log Fuel Receipt</DialogTitle>
+                                    <DialogDescription>
+                                        Record a refueling transaction to reconcile against vehicle CAN/GPS telemetry.
+                                    </DialogDescription>
+                                </DialogHeader>
 
-                            <div className="grid gap-4 sm:grid-cols-2">
-                                <div className="space-y-1.5 sm:col-span-2">
-                                    <Label>Vehicle</Label>
-                                    <Select
-                                        value={form.data.vehicle_id}
-                                        onValueChange={handleVehicleSelectInModal}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue placeholder="Select vehicle" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {vehicles.map((v) => (
-                                                <SelectItem key={v.id} value={String(v.id)}>
-                                                    {v.plate} {v.label ? `— ${v.label}` : ''}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                    {form.errors.vehicle_id ? (
-                                        <p className="text-xs text-destructive">{form.errors.vehicle_id}</p>
-                                    ) : null}
-                                </div>
-
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="fuel-date">Refuel Date</Label>
-                                    <Input
-                                        id="fuel-date"
-                                        type="date"
-                                        value={form.data.date}
-                                        onChange={(e) => form.setData('date', e.target.value)}
-                                        required
-                                    />
-                                </div>
-
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="fuel-litres">Litres (L)</Label>
-                                    <Input
-                                        id="fuel-litres"
-                                        type="number"
-                                        step="0.1"
-                                        placeholder="e.g. 45.5"
-                                        value={form.data.litres}
-                                        onChange={(e) => form.setData('litres', e.target.value)}
-                                        required
-                                    />
-                                    {form.errors.litres ? (
-                                        <p className="text-xs text-destructive">{form.errors.litres}</p>
-                                    ) : null}
-                                </div>
-
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="fuel-price">Price per Litre (₦)</Label>
-                                    <Input
-                                        id="fuel-price"
-                                        type="number"
-                                        step="0.01"
-                                        placeholder="1100"
-                                        value={form.data.price_per_litre}
-                                        onChange={(e) => form.setData('price_per_litre', e.target.value)}
-                                        required
-                                    />
-                                </div>
-
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="fuel-odo">Odometer (km)</Label>
-                                    <Input
-                                        id="fuel-odo"
-                                        type="number"
-                                        step="0.1"
-                                        placeholder="Current km"
-                                        value={form.data.meter_reading}
-                                        onChange={(e) => form.setData('meter_reading', e.target.value)}
-                                    />
-                                </div>
-
-                                {vendors.length > 0 ? (
-                                    <div className="space-y-1.5">
-                                        <Label>Station / Vendor</Label>
+                                <div className="grid gap-4 sm:grid-cols-2">
+                                    <div className="space-y-1.5 sm:col-span-2">
+                                        <Label>Vehicle</Label>
                                         <Select
-                                            value={form.data.vendor_id || 'none'}
-                                            onValueChange={(v) => form.setData('vendor_id', v === 'none' ? '' : v)}
+                                            value={form.data.vehicle_id}
+                                            onValueChange={handleVehicleSelectInModal}
                                         >
                                             <SelectTrigger>
-                                                <SelectValue placeholder="Optional vendor" />
+                                                <SelectValue placeholder="Select vehicle" />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                <SelectItem value="none">Unspecified</SelectItem>
-                                                {vendors.map((vendor) => (
-                                                    <SelectItem key={vendor.id} value={String(vendor.id)}>
-                                                        {vendor.name}
+                                                {vehicles.map((v) => (
+                                                    <SelectItem key={v.id} value={String(v.id)}>
+                                                        {v.plate} {v.label ? `— ${v.label}` : ''}
                                                     </SelectItem>
                                                 ))}
                                             </SelectContent>
                                         </Select>
+                                        {form.errors.vehicle_id ? (
+                                            <p className="text-xs text-destructive">{form.errors.vehicle_id}</p>
+                                        ) : null}
                                     </div>
-                                ) : null}
 
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="fuel-ref">Receipt / Card Ref</Label>
-                                    <Input
-                                        id="fuel-ref"
-                                        placeholder="Optional voucher #"
-                                        value={form.data.reference}
-                                        onChange={(e) => form.setData('reference', e.target.value)}
-                                    />
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="fuel-date">Refuel Date</Label>
+                                        <Input
+                                            id="fuel-date"
+                                            type="date"
+                                            value={form.data.date}
+                                            onChange={(e) => form.setData('date', e.target.value)}
+                                            required
+                                        />
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="fuel-litres">Litres (L)</Label>
+                                        <Input
+                                            id="fuel-litres"
+                                            type="number"
+                                            step="0.1"
+                                            placeholder="e.g. 45.5"
+                                            value={form.data.litres}
+                                            onChange={(e) => form.setData('litres', e.target.value)}
+                                            required
+                                        />
+                                        {form.errors.litres ? (
+                                            <p className="text-xs text-destructive">{form.errors.litres}</p>
+                                        ) : null}
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="fuel-price">Price per Litre (₦)</Label>
+                                        <Input
+                                            id="fuel-price"
+                                            type="number"
+                                            step="0.01"
+                                            placeholder="1100"
+                                            value={form.data.price_per_litre}
+                                            onChange={(e) => form.setData('price_per_litre', e.target.value)}
+                                            required
+                                        />
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="fuel-odo">Odometer (km)</Label>
+                                        <Input
+                                            id="fuel-odo"
+                                            type="number"
+                                            step="0.1"
+                                            placeholder="Current km"
+                                            value={form.data.meter_reading}
+                                            onChange={(e) => form.setData('meter_reading', e.target.value)}
+                                        />
+                                    </div>
+
+                                    {vendors.length > 0 ? (
+                                        <div className="space-y-1.5">
+                                            <Label>Station / Vendor</Label>
+                                            <Select
+                                                value={form.data.vendor_id || 'none'}
+                                                onValueChange={(v) => form.setData('vendor_id', v === 'none' ? '' : v)}
+                                            >
+                                                <SelectTrigger>
+                                                    <SelectValue placeholder="Optional vendor" />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="none">Unspecified</SelectItem>
+                                                    {vendors.map((vendor) => (
+                                                        <SelectItem key={vendor.id} value={String(vendor.id)}>
+                                                            {vendor.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    ) : null}
+
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="fuel-ref">Receipt / Card Ref</Label>
+                                        <Input
+                                            id="fuel-ref"
+                                            placeholder="Optional voucher #"
+                                            value={form.data.reference}
+                                            onChange={(e) => form.setData('reference', e.target.value)}
+                                        />
+                                    </div>
                                 </div>
-                            </div>
 
-                            <DialogFooter>
-                                <Button type="button" variant="outline" onClick={() => setOpenLogDialog(false)}>
-                                    Cancel
-                                </Button>
-                                <Button type="submit" disabled={form.processing}>
-                                    Save Entry
-                                </Button>
-                            </DialogFooter>
-                        </form>
-                    </DialogContent>
-                </Dialog>
+                                <DialogFooter>
+                                    <Button type="button" variant="outline" onClick={() => setOpenLogDialog(false)}>
+                                        Cancel
+                                    </Button>
+                                    <Button type="submit" disabled={form.processing}>
+                                        Save Entry
+                                    </Button>
+                                </DialogFooter>
+                            </form>
+                        </DialogContent>
+                    </Dialog>
+                ) : null}
             </div>
 
             {/* 4 Telemetry + Financial KPI Cards (FM-01, FM-02, FM-03) */}
@@ -670,15 +675,17 @@ export default function FuelIndex({
                                         {[entry.vendor, entry.reference].filter(Boolean).join(' · ') || '—'}
                                     </td>
                                     <td className="px-6 py-3 text-right">
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            onClick={() => deleteEntry(entry.id)}
-                                            title="Delete entry"
-                                        >
-                                            <Trash2 className="size-4 text-muted-foreground hover:text-destructive" />
-                                        </Button>
+                                        {can('fuel.delete') ? (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                onClick={() => deleteEntry(entry.id)}
+                                                title="Delete entry"
+                                            >
+                                                <Trash2 className="size-4 text-muted-foreground hover:text-destructive" />
+                                            </Button>
+                                        ) : null}
                                     </td>
                                 </tr>
                             ))}

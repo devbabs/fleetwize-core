@@ -40,6 +40,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import CompanyLayout from '@/layouts/company/company-layout';
+import { usePermission } from '@/hooks/use-permission';
 
 interface VehicleOption {
     id: number;
@@ -206,6 +207,8 @@ export default function ReportsIndex({
         setSelectedReport(null);
     };
 
+    const { can } = usePermission();
+
     return (
         <CompanyLayout title="Reports">
             <Head title="Fleet Reports" />
@@ -231,23 +234,25 @@ export default function ReportsIndex({
                                     {report.description}
                                 </CardDescription>
                             </CardHeader>
-                            <CardContent className="flex gap-2">
-                                <Button
-                                    variant="outline"
-                                    className="flex-1"
-                                    onClick={() => openModal(report, 'pdf')}
-                                >
-                                    <FileText className="mr-2 size-4" /> PDF
-                                </Button>
-                                <Button
-                                    variant="outline"
-                                    className="flex-1"
-                                    onClick={() => openModal(report, 'csv')}
-                                >
-                                    <FileSpreadsheet className="mr-2 size-4" />{' '}
-                                    CSV
-                                </Button>
-                            </CardContent>
+                            {can('reports.export') ? (
+                                <CardContent className="flex gap-2">
+                                    <Button
+                                        variant="outline"
+                                        className="flex-1"
+                                        onClick={() => openModal(report, 'pdf')}
+                                    >
+                                        <FileText className="mr-2 size-4" /> PDF
+                                    </Button>
+                                    <Button
+                                        variant="outline"
+                                        className="flex-1"
+                                        onClick={() => openModal(report, 'csv')}
+                                    >
+                                        <FileSpreadsheet className="mr-2 size-4" />{' '}
+                                        CSV
+                                    </Button>
+                                </CardContent>
+                            ) : null}
                         </Card>
                     );
                 })}

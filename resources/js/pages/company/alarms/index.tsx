@@ -23,6 +23,8 @@ import {
     type AlarmDefinition,
 } from '@/lib/alarm-definition';
 
+import { usePermission } from '@/hooks/use-permission';
+
 type AlarmEvent = {
     id: number;
     vehicle: string;
@@ -130,6 +132,12 @@ function eventTypeBadge(eventType: string) {
 
 function AcknowledgeButton({ eventId }: { eventId: number }) {
     const [loading, setLoading] = useState(false);
+
+    const { can } = usePermission();
+
+    if (!can('alarms.acknowledge')) {
+        return null;
+    }
 
     return (
         <Button
