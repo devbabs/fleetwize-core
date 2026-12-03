@@ -177,47 +177,52 @@ class TraccarService
      * Resolve coordinates to a human-readable address using Traccar's
      * geocoding endpoint, with a broader area-level fallback on 204.
      */
+/**
+     * Resolve coordinates to a human-readable address using Traccar's
+     * geocoding endpoint, with a direct Nominatim fallback.
+     */
     public function geocode(float $latitude, float $longitude): ?string
     {
-        for ($attempt = 1; $attempt <= 2; $attempt++) {
-            $response = $this->client()
-                ->accept('text/plain, application/json, */*')
+        try {
+            $response = Http::baseUrl((string) $this->baseUrl)
+                ->withBasicAuth((string) $this->username, (string) $this->password)
+                ->accept('text/plain, */*')
+                ->timeout(8)
                 ->get('/api/server/geocode', [
                     'latitude' => $latitude,
                     'longitude' => $longitude,
                 ]);
 
             if ($response->status() === 200) {
-                $body = trim($response->body(), " \t\n\r\0\x0B\"");
+                $address = trim($response->body(), " \t\n\r\0\x0B\"");
 
-                if ($body !== '') {
-                    return $body;
+                if ($address !== '') {
+                    return $address;
                 }
             }
-
-            if ($response->status() !== 204) {
-                $response->throw();
-            }
-
-            sleep(1);
+        } catch (\Throwable) {
+            // Fall through to direct Nominatim lookup if Traccar geocoder is disabled or errors
         }
 
-        // Broader neighborhood/city fallback when street-level reverse geocode returns 204
-        $fallback = Http::withHeaders([
-            'User-Agent' => 'FleetwizeEnterprise/1.0',
-        ])
-            ->timeout(5)
-            ->get('https://nominatim.openstreetmap.org/reverse', [
-                'format' => 'jsonv2',
-                'lat' => $latitude,
-                'lon' => $longitude,
-                'zoom' => 14,
-            ]);
+        try {
+            $fallback = Http::withHeaders([
+                'User-Agent' => 'FleetwizeEnterprise/1.0 (ops@fleetwize.io)',
+                'Accept' => 'application/json',
+            ])
+                ->timeout(8)
+                ->get('https://nominatim.openstreetmap.org/reverse', [
+                    'format' => 'jsonv2',
+                    'lat' => $latitude,
+                    'lon' => $longitude,
+                ]);
 
-        if ($fallback->successful()) {
-            $displayName = trim((string) $fallback->json('display_name', ''));
+            if ($fallback->successful()) {
+                $displayName = trim((string) $fallback->json('display_name', ''));
 
-            return $displayName !== '' ? $displayName : null;
+                return $displayName !== '' ? $displayName : null;
+            }
+        } catch (\Throwable) {
+            return null;
         }
 
         return null;
