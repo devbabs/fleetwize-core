@@ -164,8 +164,17 @@ class CompanyUser extends Model
         );
     }
 
+    public function assignedRole(): BelongsTo
+    {
+        return $this->belongsTo(Role::class, 'role_id');
+    }
+
     public function getRoleTextAttribute(): string
     {
-        return self::ROLE_LABELS[$this->role] ?? ucfirst(str_replace('-', ' ', $this->role));
+        if ($this->relationLoaded('assignedRole') && $this->assignedRole) {
+            return $this->assignedRole->name;
+        }
+
+        return ucwords(str_replace(['-', '_'], ' ', (string) ($this->role ?? 'Staff')));
     }
 }
