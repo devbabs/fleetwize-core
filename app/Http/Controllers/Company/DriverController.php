@@ -20,32 +20,32 @@ class DriverController extends Controller
 {
     use ResolvesCompany;
 
-    // protected const ROLES = ['admin', 'supervisor', 'staff', 'vehicle-operator', 'workshop-admin', 'driver'];
-
-    public const ROLES = [
-        'admin',
-        'fleet-manager',
-        'dispatcher',
-        'branch-manager',
-        'control-room-officer',
-        'driver',
-        'dispatch-rider',
-        'maintenance-manager',
-        'mechanic',
-        'tracker-installer',
-    ];
-
     public function index(Request $request): Response
     {
         $company = $this->currentCompany($request);
 
         $search = trim($request->string('search')->toString());
-        $role = $request->string('role')->toString();
+        $roleFilter = $request->string('role')->toString();
+
+        $roleOptions = Role::query()
+            ->where('company_id', $company->id)
+            ->where('status', true)
+            ->orderByDesc('is_system')
+            ->orderBy('name')
+            ->get(['id', 'name', 'slug', 'can_be_assigned_vehicle'])
+            ->map(fn (Role $r) => [
+                'id' => $r->id,
+                'name' => $r->name,
+                'slug' => $r->slug,
+                'canBeAssignedVehicle' => (bool) $r->can_be_assigned_vehicle,
+            ]);
+
+        $rolesBySlug = $roleOptions->keyBy('slug');
 
         $staff = $company->companyUsers()
-            // ->with(['user:id,first_name,last_name,email,phone', 'currentAssignment.vehicle:id,license_plate,make,model'])
             ->with([
                 'user:id,first_name,last_name,email,phone',
+                'assignedRole:id,name,slug,can_be_assigned_vehicle',
                 'currentAssignment.vehicle:id,license_plate,make,model',
                 'latestCheckIn',
             ])
@@ -53,41 +53,49 @@ class DriverController extends Controller
                 ->where('first_name', 'like', "%{$search}%")
                 ->orWhere('last_name', 'like', "%{$search}%")
                 ->orWhere('email', 'like', "%{$search}%")))
-            ->when($role !== '' && in_array($role, self::ROLES, true), fn ($query) => $query->where('role', $role))
+            ->when($roleFilter !== '', fn ($query) => $query->where('role', $roleFilter))
             ->withCount('checkIns')
             ->paginate(15)
             ->withQueryString()
-            ->through(fn (CompanyUser $companyUser) => [
-                'id' => $companyUser->id,
-                'name' => $companyUser->user->full_name,
-                'email' => $companyUser->user->email,
-                'phone' => $companyUser->user->phone,
-                'role' => $companyUser->role,
-                'roleText' => $companyUser->role_text,
-                'assignedVehicleId' => $companyUser->currentAssignment?->vehicle_id,
-                'assignedVehicle' => $companyUser->currentAssignment?->vehicle
-                    ? [
-                        'id' => $companyUser->currentAssignment->vehicle->id,
-                        'label' => trim(
-                            ($companyUser->currentAssignment->vehicle->license_plate ?? '').
-                            ' '.
-                            collect([$companyUser->currentAssignment->vehicle->make, $companyUser->currentAssignment->vehicle->model])
-                                ->filter()
-                                ->implode(' ')
-                        ),
-                    ]
-                    : null,
-                'checkInsCount' => $companyUser->check_ins_count,
-                'lastCheckInAt' => $companyUser->latestCheckIn?->created_at?->diffForHumans(),
-            ]);
+            ->through(function (CompanyUser $companyUser) use ($rolesBySlug) {
+                $matchedRole = $companyUser->assignedRole
+                    ?? $rolesBySlug->get($companyUser->role);
+
+                return [
+                    'id' => $companyUser->id,
+                    'name' => $companyUser->user->full_name,
+                    'firstName' => $companyUser->user->first_name,
+                    'lastName' => $companyUser->user->last_name,
+                    'email' => $companyUser->user->email,
+                    'phone' => $companyUser->user->phone,
+                    'roleId' => $companyUser->role_id ?? ($matchedRole['id'] ?? null),
+                    'role' => $companyUser->role,
+                    'roleText' => $companyUser->assignedRole?->name ?? ($matchedRole['name'] ?? $companyUser->role_text),
+                    'assignedVehicleId' => $companyUser->currentAssignment?->vehicle_id,
+                    'assignedVehicle' => $companyUser->currentAssignment?->vehicle
+                        ? [
+                            'id' => $companyUser->currentAssignment->vehicle->id,
+                            'label' => trim(
+                                ($companyUser->currentAssignment->vehicle->license_plate ?? '').
+                                ' '.
+                                collect([$companyUser->currentAssignment->vehicle->make, $companyUser->currentAssignment->vehicle->model])
+                                    ->filter()
+                                    ->implode(' ')
+                            ),
+                        ]
+                        : null,
+                    'checkInsCount' => $companyUser->check_ins_count,
+                    'lastCheckInAt' => $companyUser->latestCheckIn?->created_at?->diffForHumans(),
+                ];
+            });
 
         return Inertia::render('company/drivers/index', [
             'staff' => $staff,
             'filters' => [
                 'search' => $search,
-                'role' => $role,
+                'role' => $roleFilter,
             ],
-            'roles' => self::ROLES,
+            'roleOptions' => $roleOptions,
             'vehicleOptions' => $company->vehicles()
                 ->orderBy('license_plate')
                 ->get(['id', 'license_plate', 'make', 'model'])
@@ -98,74 +106,10 @@ class DriverController extends Controller
         ]);
     }
 
-    // public function store(Request $request, SystemLogService $systemLog): RedirectResponse
-    // {
-    //     $company = $this->currentCompany($request);
-
-    //     $validated = $request->validate([
-    //         'first_name' => ['required', 'string', 'max:100'],
-    //         'last_name' => ['required', 'string', 'max:100'],
-    //         'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-    //         'phone' => ['nullable', 'string', 'max:50', 'unique:users,phone'],
-    //         'password' => ['required', 'string', 'min:8'],
-    //         'role' => ['required', Rule::in(self::ROLES)],
-    //         'vehicle_id' => [
-    //             'nullable',
-    //             'integer',
-    //             Rule::exists('vehicles', 'id')->where('company_id', $company->id),
-    //             Rule::prohibitedIf(fn () => $request->input('role') !== 'driver'),
-    //         ],
-    //     ]);
-
-    //     if (! empty($validated['vehicle_id'])) {
-    //         $this->assignVehicle(
-    //             $company->id,
-    //             $companyUser->id,
-    //             (int) $validated['vehicle_id']
-    //         );
-    //     }
-
-    //     $user = new User;
-    //     $user->first_name = $validated['first_name'];
-    //     $user->last_name = $validated['last_name'];
-    //     $user->email = $validated['email'];
-    //     $user->phone = $validated['phone'] ?? null;
-    //     $user->password = $validated['password'];
-    //     $user->email_verified_at = now();
-    //     $user->save();
-
-    //     $companyUser = new CompanyUser;
-    //     $companyUser->user_id = $user->id;
-    //     $companyUser->company_id = $company->id;
-    //     $companyUser->role = $validated['role'];
-    //     $companyUser->save();
-
-    //     if (! empty($validated['vehicle_id'])) {
-    //         $this->assignVehicle($company->id, $companyUser->id, (int) $validated['vehicle_id']);
-    //     }
-
-    //     $systemLog->log(
-    //         event: 'driver.created',
-    //         description: "Created driver {$user->first_name} {$user->last_name}.",
-    //         subject: $user,
-    //         company: $company,
-    //         metadata: [
-    //             'email' => $user->email,
-    //             'role' => $companyUser->role,
-    //             'vehicle_id' => $validated['vehicle_id'] ?? null,
-    //         ],
-    //     );
-
-    //     Inertia::flash('toast', ['type' => 'success', 'message' => 'Driver added.']);
-
-    //     return back();
-    // }
-
     public function store(Request $request, SystemLogService $systemLog): RedirectResponse
     {
         $company = $this->currentCompany($request);
 
-        // Use find() (not findOrFail) so missing/invalid role_id returns a 422 validation error instead of 404
         $role = Role::query()
             ->where('company_id', $company->id)
             ->find($request->integer('role_id'));
@@ -199,11 +143,15 @@ class DriverController extends Controller
             $companyUser->user_id = $user->id;
             $companyUser->company_id = $company->id;
             $companyUser->role_id = $role->id;
-            $companyUser->role = $role->slug; // keeps existing queries/display working smoothly
+            $companyUser->role = $role->slug;
             $companyUser->save();
 
-            // Attach role in AccessTree's user_roles pivot table
-            $user->roles()->sync([$role->id]);
+            $otherCompanyRoleIds = $user->roles()
+                ->where('roles.company_id', '!=', $company->id)
+                ->pluck('roles.id')
+                ->all();
+
+            $user->roles()->sync([...$otherCompanyRoleIds, $role->id]);
 
             if (! empty($validated['vehicle_id'])) {
                 $this->assignVehicle(
@@ -216,24 +164,25 @@ class DriverController extends Controller
             return [$user, $companyUser];
         });
 
-        $roleLabel = $role->name;
-
         $systemLog->log(
             event: 'staff.created',
-            description: "Added {$roleLabel}: {$user->first_name} {$user->last_name}.",
+            description: "Added {$role->name}: {$user->first_name} {$user->last_name}.",
             subject: $user,
             company: $company,
-            metadata: [
+            newValues: [
+                'name' => "{$user->first_name} {$user->last_name}",
                 'email' => $user->email,
-                'role_id' => $role->id,
-                'role' => $role->slug,
+                'phone' => $user->phone,
+                'role' => $role->name,
                 'vehicle_id' => $validated['vehicle_id'] ?? null,
             ],
+            category: 'staff',
+            severity: 'info',
         );
 
         Inertia::flash('toast', [
             'type' => 'success',
-            'message' => "{$roleLabel} added successfully.",
+            'message' => "{$role->name} added successfully.",
         ]);
 
         return back();
@@ -242,111 +191,93 @@ class DriverController extends Controller
     public function update(Request $request, SystemLogService $systemLog): RedirectResponse
     {
         $company = $this->currentCompany($request);
-        $companyUser = $company->companyUsers()->with('user')->findOrFail((string) $request->route('driver'));
+        $companyUser = $company->companyUsers()
+            ->with(['user', 'assignedRole', 'currentAssignment'])
+            ->findOrFail((string) $request->route('driver'));
+
+        $role = Role::query()
+            ->where('company_id', $company->id)
+            ->find($request->integer('role_id'));
 
         $validated = $request->validate([
             'first_name' => ['required', 'string', 'max:100'],
             'last_name' => ['required', 'string', 'max:100'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($companyUser->user_id)],
             'phone' => ['nullable', 'string', 'max:50'],
-            'role' => ['required', Rule::in(self::ROLES)],
-            // 'vehicle_id' => ['nullable', 'integer', Rule::exists('vehicles', 'id')->where('company_id', $company->id)],
+            'role_id' => ['required', 'integer', Rule::exists('roles', 'id')->where('company_id', $company->id)],
             'vehicle_id' => [
                 'nullable',
                 'integer',
                 Rule::exists('vehicles', 'id')->where('company_id', $company->id),
-                Rule::prohibitedIf(fn () => $request->input('role') !== 'driver'),
+                Rule::prohibitedIf(fn () => ! $role?->can_be_assigned_vehicle),
             ],
         ]);
 
-        // $companyUser->user->first_name = $validated['first_name'];
-        // $companyUser->user->last_name = $validated['last_name'];
-        // $companyUser->user->email = $validated['email'];
-        // $companyUser->user->phone = $validated['phone'] ?? null;
-        // $companyUser->user->save();
+        $oldValues = [
+            'first_name' => $companyUser->user->first_name,
+            'last_name' => $companyUser->user->last_name,
+            'email' => $companyUser->user->email,
+            'phone' => $companyUser->user->phone,
+            'role' => $companyUser->assignedRole?->name ?? $companyUser->role,
+            'vehicle_id' => $companyUser->currentAssignment?->vehicle_id,
+        ];
 
-        // $companyUser->role = $validated['role'];
-        // $companyUser->save();
-
-        // $currentVehicleId = $companyUser->currentAssignment?->vehicle_id;
-        // $nextVehicleId = $validated['vehicle_id'] ?? null;
-
-        // if ($currentVehicleId !== $nextVehicleId) {
-        //     $companyUser->currentAssignment?->update(['end_date' => now()]);
-
-        //     if ($nextVehicleId) {
-        //         $this->assignVehicle($company->id, $companyUser->id, (int) $nextVehicleId);
-        //     }
-        // }
-
-        // Capture original values BEFORE making changes
-        $originalUser = $companyUser->user->toArray();
-        $originalRole = $companyUser->role;
-        $originalVehicleId = $companyUser->currentAssignment?->vehicle_id;
-
-        // Update user
-        $companyUser->user->first_name = $validated['first_name'];
-        $companyUser->user->last_name = $validated['last_name'];
-        $companyUser->user->email = $validated['email'];
-        $companyUser->user->phone = $validated['phone'] ?? null;
-        $companyUser->user->save();
-
-        // Update role
-        $companyUser->role = $validated['role'];
-        $companyUser->save();
-
-        // Only drivers can have a vehicle
-        $nextVehicleId = $companyUser->role === 'driver'
-            ? ($validated['vehicle_id'] ?? null)
+        $nextVehicleId = $role->can_be_assigned_vehicle
+            ? (! empty($validated['vehicle_id']) ? (int) $validated['vehicle_id'] : null)
             : null;
 
-        // Handle vehicle assignment
-        if ($originalVehicleId !== $nextVehicleId) {
-            $companyUser->currentAssignment?->update([
-                'end_date' => now(),
-            ]);
+        DB::transaction(function () use ($company, $companyUser, $role, $validated, $oldValues, $nextVehicleId) {
+            $companyUser->user->first_name = $validated['first_name'];
+            $companyUser->user->last_name = $validated['last_name'];
+            $companyUser->user->email = $validated['email'];
+            $companyUser->user->phone = $validated['phone'] ?? null;
+            $companyUser->user->save();
 
-            if ($nextVehicleId) {
-                $this->assignVehicle(
-                    $company->id,
-                    $companyUser->id,
-                    (int) $nextVehicleId
-                );
+            $companyUser->role_id = $role->id;
+            $companyUser->role = $role->slug;
+            $companyUser->save();
+
+            $otherCompanyRoleIds = $companyUser->user->roles()
+                ->where('roles.company_id', '!=', $company->id)
+                ->pluck('roles.id')
+                ->all();
+
+            $companyUser->user->roles()->sync([...$otherCompanyRoleIds, $role->id]);
+
+            if ($oldValues['vehicle_id'] !== $nextVehicleId) {
+                $companyUser->currentAssignment?->update([
+                    'end_date' => now(),
+                ]);
+
+                if ($nextVehicleId) {
+                    $this->assignVehicle(
+                        $company->id,
+                        $companyUser->id,
+                        $nextVehicleId
+                    );
+                }
             }
-        }
-
-        $originalUser = $companyUser->user->toArray();
-
-        $originalRole = $companyUser->role;
-
-        $originalVehicleId = $companyUser->currentAssignment?->vehicle_id;
+        });
 
         $systemLog->log(
-            event: 'driver.updated',
-            description: "Updated driver {$companyUser->user->first_name} {$companyUser->user->last_name}.",
+            event: 'staff.updated',
+            description: "Updated staff {$companyUser->user->first_name} {$companyUser->user->last_name} ({$role->name}).",
             subject: $companyUser->user,
             company: $company,
-            metadata: [
-                'before' => [
-                    'first_name' => $originalUser['first_name'],
-                    'last_name' => $originalUser['last_name'],
-                    'email' => $originalUser['email'],
-                    'phone' => $originalUser['phone'],
-                    'role' => $originalRole,
-                    'vehicle_id' => $originalVehicleId,
-                ],
-                'after' => [
-                    'first_name' => $companyUser->user->first_name,
-                    'last_name' => $companyUser->user->last_name,
-                    'email' => $companyUser->user->email,
-                    'phone' => $companyUser->user->phone,
-                    'role' => $companyUser->role,
-                    'vehicle_id' => $nextVehicleId,
-                ],
+            oldValues: $oldValues,
+            newValues: [
+                'first_name' => $companyUser->user->first_name,
+                'last_name' => $companyUser->user->last_name,
+                'email' => $companyUser->user->email,
+                'phone' => $companyUser->user->phone,
+                'role' => $role->name,
+                'vehicle_id' => $nextVehicleId,
             ],
+            category: 'staff',
+            severity: 'info',
         );
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Driver updated.']);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Staff member updated.']);
 
         return back();
     }
@@ -354,23 +285,37 @@ class DriverController extends Controller
     public function destroy(Request $request, SystemLogService $systemLog): RedirectResponse
     {
         $company = $this->currentCompany($request);
-        $companyUser = $company->companyUsers()->findOrFail((string) $request->route('driver'));
+        $companyUser = $company->companyUsers()
+            ->with(['user', 'assignedRole', 'currentAssignment'])
+            ->findOrFail((string) $request->route('driver'));
 
-        $systemLog->log(
-            event: 'driver.deleted',
-            description: "Deleted driver {$companyUser->user?->first_name} {$companyUser->user?->last_name}.",
-            subject: $companyUser->user,
-            company: $company,
-            metadata: [
-                'email' => $companyUser->user?->email,
-                'role' => $companyUser->role,
-                'vehicle_id' => $companyUser->currentAssignment?->vehicle_id,
-            ],
-        );
+        $oldValues = [
+            'name' => $companyUser->user?->full_name,
+            'email' => $companyUser->user?->email,
+            'role' => $companyUser->assignedRole?->name ?? $companyUser->role,
+            'vehicle_id' => $companyUser->currentAssignment?->vehicle_id,
+        ];
+
+        $companyUser->currentAssignment?->update(['end_date' => now()]);
+
+        if ($companyUser->user) {
+            $companyRoleIds = Role::where('company_id', $company->id)->pluck('id')->all();
+            $companyUser->user->roles()->detach($companyRoleIds);
+        }
 
         $companyUser->delete();
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Driver removed.']);
+        $systemLog->log(
+            event: 'staff.deleted',
+            description: "Removed staff {$oldValues['name']} from company.",
+            subject: $companyUser->user,
+            company: $company,
+            oldValues: $oldValues,
+            category: 'staff',
+            severity: 'warning',
+        );
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Staff member removed.']);
 
         return back();
     }

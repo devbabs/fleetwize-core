@@ -11,8 +11,8 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
-use Obrainwave\AccessTree\Models\Role;
 use Obrainwave\AccessTree\Models\Permission;
+use Obrainwave\AccessTree\Models\Role;
 
 class RoleController extends Controller
 {
@@ -83,21 +83,36 @@ class RoleController extends Controller
 
         $role->permissions()->sync($validated['permission_ids']);
 
+        $assignedSlugs = Permission::whereIn('id', $validated['permission_ids'])
+            ->orderBy('slug')
+            ->pluck('slug')
+            ->all();
+
         $systemLog->log(
             event: 'role.created',
-            description: "Created role {$role->name}.",
+            description: "Created custom role '{$role->name}' with " . count($assignedSlugs) . ' permissions.',
             subject: $role,
             company: $company,
-            metadata: ['permission_ids' => $validated['permission_ids']],
+            newValues: [
+                'name' => $role->name,
+                'description' => $role->description,
+                'can_be_assigned_vehicle' => (bool) $role->can_be_assigned_vehicle,
+                'permissions' => $assignedSlugs,
+            ],
+            category: 'security',
+            severity: 'warning',
         );
 
         return back()->with('success', "Role '{$role->name}' created.");
     }
 
-    public function update(Request $request, string $company_slug, Role $role, SystemLogService $systemLog): RedirectResponse
+    public function update(Request $request, SystemLogService $systemLog): RedirectResponse
     {
         $company = $this->currentCompany($request);
-        abort_unless((int) $role->company_id === (int) $company->id, 404);
+        $role = Role::query()
+            ->where('company_id', $company->id)
+            ->with('permissions:id,slug')
+            ->findOrFail((int) $request->route('role'));
 
         if ($role->is_system) {
             return back()->withErrors(['role' => 'The Company Admin role cannot be modified.']);
@@ -111,6 +126,13 @@ class RoleController extends Controller
             'permission_ids.*' => ['integer', Rule::exists('permissions', 'id')],
         ]);
 
+        $oldValues = [
+            'name' => $role->name,
+            'description' => $role->description,
+            'can_be_assigned_vehicle' => (bool) $role->can_be_assigned_vehicle,
+            'permissions' => $role->permissions->pluck('slug')->sort()->values()->all(),
+        ];
+
         $role->update([
             'name' => $validated['name'],
             'description' => $validated['description'] ?? null,
@@ -119,21 +141,36 @@ class RoleController extends Controller
 
         $role->permissions()->sync($validated['permission_ids']);
 
+        $newSlugs = Permission::whereIn('id', $validated['permission_ids'])
+            ->orderBy('slug')
+            ->pluck('slug')
+            ->all();
+
         $systemLog->log(
             event: 'role.updated',
-            description: "Updated role {$role->name}.",
+            description: "Updated role '{$role->name}' (" . count($newSlugs) . ' permissions).',
             subject: $role,
             company: $company,
-            metadata: ['permission_ids' => $validated['permission_ids']],
+            oldValues: $oldValues,
+            newValues: [
+                'name' => $role->name,
+                'description' => $role->description,
+                'can_be_assigned_vehicle' => (bool) $role->can_be_assigned_vehicle,
+                'permissions' => $newSlugs,
+            ],
+            category: 'security',
+            severity: 'warning',
         );
 
         return back()->with('success', "Role '{$role->name}' updated.");
     }
 
-    public function destroy(Request $request, string $company_slug, Role $role, SystemLogService $systemLog): RedirectResponse
+    public function destroy(Request $request, SystemLogService $systemLog): RedirectResponse
     {
         $company = $this->currentCompany($request);
-        abort_unless((int) $role->company_id === (int) $company->id, 404);
+        $role = Role::query()
+            ->where('company_id', $company->id)
+            ->findOrFail((int) $request->route('role'));
 
         if ($role->is_system) {
             return back()->withErrors(['role' => 'The Company Admin role cannot be deleted.']);
@@ -144,12 +181,22 @@ class RoleController extends Controller
         }
 
         $roleName = $role->name;
+        $oldValues = [
+            'name' => $role->name,
+            'slug' => $role->slug,
+            'description' => $role->description,
+        ];
+
+        $role->permissions()->detach();
         $role->delete();
 
         $systemLog->log(
             event: 'role.deleted',
-            description: "Deleted role {$roleName}.",
+            description: "Deleted role '{$roleName}'.",
             company: $company,
+            oldValues: $oldValues,
+            category: 'security',
+            severity: 'critical',
         );
 
         return back()->with('success', "Role '{$roleName}' deleted.");
