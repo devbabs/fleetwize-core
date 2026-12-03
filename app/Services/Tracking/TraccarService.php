@@ -177,7 +177,7 @@ class TraccarService
      * Resolve coordinates to a human-readable address using Traccar's
      * geocoding endpoint, with a broader area-level fallback on 204.
      */
-/**
+    /**
      * Resolve coordinates to a human-readable address using Traccar's
      * geocoding endpoint, with a direct Nominatim fallback.
      */
@@ -201,28 +201,33 @@ class TraccarService
                 }
             }
         } catch (\Throwable) {
-            // Fall through to direct Nominatim lookup if Traccar geocoder is disabled or errors
+            // Fall through to direct Nominatim lookup
         }
 
-        try {
-            $fallback = Http::withHeaders([
-                'User-Agent' => 'FleetwizeEnterprise/1.0 (ops@fleetwize.io)',
-                'Accept' => 'application/json',
-            ])
-                ->timeout(8)
-                ->get('https://nominatim.openstreetmap.org/reverse', [
-                    'format' => 'jsonv2',
-                    'lat' => $latitude,
-                    'lon' => $longitude,
-                ]);
+        foreach ([18, 14] as $zoom) {
+            try {
+                $fallback = Http::withHeaders([
+                    'User-Agent' => 'FleetwizeEnterprise/1.0 (ops@fleetwize.io)',
+                    'Accept' => 'application/json',
+                ])
+                    ->timeout(8)
+                    ->get('https://nominatim.openstreetmap.org/reverse', [
+                        'format' => 'jsonv2',
+                        'lat' => $latitude,
+                        'lon' => $longitude,
+                        'zoom' => $zoom,
+                    ]);
 
-            if ($fallback->successful()) {
-                $displayName = trim((string) $fallback->json('display_name', ''));
+                if ($fallback->successful()) {
+                    $displayName = trim((string) $fallback->json('display_name', ''));
 
-                return $displayName !== '' ? $displayName : null;
+                    if ($displayName !== '') {
+                        return $displayName;
+                    }
+                }
+            } catch (\Throwable) {
+                // Retry at broader zoom level
             }
-        } catch (\Throwable) {
-            return null;
         }
 
         return null;
