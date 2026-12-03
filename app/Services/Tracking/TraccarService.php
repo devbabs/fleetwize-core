@@ -196,21 +196,23 @@ class TraccarService
         return null;
     }
 
-    public function reverseGeocode(float $lat, float $lon): ?string 
+    public function reverseGeocode(float $lat, float $lon): ?string
     {
-        $key = sprintf(
-            'geocode:%s:%s',
-            round($lat, 4),
-            round($lon, 4)
-        );
+        $key = sprintf('geocode:%.4f:%.4f', $lat, $lon);
 
-        return Cache::remember(
-            $key,
-            now()->addDays(30),
-            fn () => $this->geocode($lat, $lon)
-        );
+        $cached = Cache::get($key);
+        if (is_string($cached) && $cached !== '') {
+            return $cached;
+        }
+
+        $address = $this->geocode($lat, $lon);
+
+        if (is_string($address) && $address !== '') {
+            Cache::put($key, $address, now()->addDays(30));
+        }
+
+        return $address;
     }
-
     /**
      * Devices auto-registered via Traccar's database.registerUnknown have no
      * owner, and stay invisible on the map/API to any user (including

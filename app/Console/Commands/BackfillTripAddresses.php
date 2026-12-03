@@ -8,12 +8,6 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
 
-/**
- * Traccar computes trip aggregates server-side (/api/reports/trips) — a
- * trip is only known once it's over, so unlike positions/events this has
- * to be pulled on an interval rather than pushed. Scheduled via
- * bootstrap/app.php's withSchedule().
- */
 class BackfillTripAddresses extends Command
 {
     protected $signature = 'tracker:backfill-trip-addresses
@@ -42,6 +36,7 @@ class BackfillTripAddresses extends Command
 
         if ($trips->isEmpty()) {
             $this->info('No trips with missing addresses found.');
+
             return self::SUCCESS;
         }
 
@@ -51,14 +46,20 @@ class BackfillTripAddresses extends Command
         foreach ($trips as $trip) {
             $changes = [];
 
-            if (empty($trip->start_address) && $trip->start_latitude !== null && $trip->start_longitude !== null) {
+            $hasStartCoords = $trip->start_latitude !== null && $trip->start_longitude !== null
+                && ((float) $trip->start_latitude !== 0.0 || (float) $trip->start_longitude !== 0.0);
+
+            $hasEndCoords = $trip->end_latitude !== null && $trip->end_longitude !== null
+                && ((float) $trip->end_latitude !== 0.0 || (float) $trip->end_longitude !== 0.0);
+
+            if (empty($trip->start_address) && $hasStartCoords) {
                 $addr = $this->lookupAddress($traccar, (float) $trip->start_latitude, (float) $trip->start_longitude);
                 if ($addr !== null) {
                     $changes['start_address'] = $addr;
                 }
             }
 
-            if (empty($trip->end_address) && $trip->end_latitude !== null && $trip->end_longitude !== null) {
+            if (empty($trip->end_address) && $hasEndCoords) {
                 $addr = $this->lookupAddress($traccar, (float) $trip->end_latitude, (float) $trip->end_longitude);
                 if ($addr !== null) {
                     $changes['end_address'] = $addr;
@@ -69,6 +70,14 @@ class BackfillTripAddresses extends Command
                 $trip->update($changes);
                 $updated++;
                 $this->line("Trip #{$trip->id}: updated " . implode(', ', array_keys($changes)));
+            } else {
+                $this->warn(
+                    "Trip #{$trip->id}: skipped (startCoords="
+                    . ($hasStartCoords ? 'yes' : 'no')
+                    . ', endCoords='
+                    . ($hasEndCoords ? 'yes' : 'no')
+                    . ', geocode returned null)'
+                );
             }
         }
 
@@ -82,8 +91,9 @@ class BackfillTripAddresses extends Command
         // Round to 4 decimal places (~11m) to reuse cached addresses for common stops
         $cacheKey = sprintf('geocode:%.4f:%.4f', $lat, $lon);
 
-        if (Cache::has($cacheKey)) {
-            return Cache::get($cacheKey);
+        $cached = Cache::get($cacheKey);
+        if (is_string($cached) && $cached !== '') {
+            return $cached;
         }
 
         try {
@@ -94,7 +104,7 @@ class BackfillTripAddresses extends Command
         }
 
         // Only cache successful lookups so temporary 204s can be retried later
-        if (! empty($address)) {
+        if (is_string($address) && $address !== '') {
             Cache::put($cacheKey, $address, now()->addDays(30));
         }
 
