@@ -13,6 +13,7 @@ use Inertia\Inertia;
 use Inertia\Response;
 use Obrainwave\AccessTree\Models\Permission;
 use Obrainwave\AccessTree\Models\Role;
+use App\Models\CompanyUser;
 
 class RoleController extends Controller
 {
@@ -22,11 +23,17 @@ class RoleController extends Controller
     {
         $company = $this->currentCompany($request);
 
+        $staffCountsByRole = CompanyUser::query()
+            ->where('company_id', $company->id)
+            ->whereNotNull('role_id')
+            ->selectRaw('role_id, COUNT(*) as aggregate')
+            ->groupBy('role_id')
+            ->pluck('aggregate', 'role_id');
+
         $roles = Role::query()
             ->where('company_id', $company->id)
             ->where('status', true)
             ->with(['permissions:id,slug,name,module'])
-            ->withCount('users')
             ->orderByDesc('is_system')
             ->orderBy('name')
             ->get()
@@ -37,7 +44,7 @@ class RoleController extends Controller
                 'description' => $role->description,
                 'isSystem' => (bool) $role->is_system,
                 'canBeAssignedVehicle' => (bool) $role->can_be_assigned_vehicle,
-                'usersCount' => $role->users_count,
+                'usersCount' => (int) $staffCountsByRole->get($role->id, 0),
                 'permissionIds' => $role->permissions->pluck('id')->values(),
             ]);
 
