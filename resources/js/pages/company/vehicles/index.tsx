@@ -371,7 +371,6 @@ return;
         <CompanyLayout title="Vehicles">
             <Head title="Vehicles" />
 
-            // Top toolbar (lines 372–388)
             <div className="flex flex-wrap items-center justify-end gap-2">
                 {can('vehicles.import') ? (
                     <Button variant="outline" onClick={() => setImportOpen(true)}>
@@ -433,7 +432,12 @@ return;
                                     <td className="px-6 py-3 text-muted-foreground">
                                         {vehicle.fuelLevel !== null ? `${Math.round(vehicle.fuelLevel)}L` : '—'}
                                     </td>
-                                    <td className="px-6 py-3 text-muted-foreground">{Math.round(vehicle.mileage).toLocaleString()} km</td>
+                                    {/* <td className="px-6 py-3 text-muted-foreground">{Math.round(vehicle.mileage).toLocaleString()} km</td> */}
+                                    <td className="px-6 py-3 text-muted-foreground">
+                                        {vehicle.mileage !== null && vehicle.mileage !== undefined && vehicle.mileage > 0
+                                            ? `${Math.round(vehicle.mileage).toLocaleString()} km`
+                                            : '—'}
+                                    </td>
                                     <td className="px-6 py-3">
                                         {vehicle.openFaultsCount > 0 ? (
                                             <Badge variant="destructive">{vehicle.openFaultsCount}</Badge>

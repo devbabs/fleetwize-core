@@ -91,15 +91,26 @@
                 $normalized,
             );
 
-            // 4. Evaluate Teltonika / OBD diagnostic & Green Driving alerts from position attributes
+            // Auto-fill initial vehicle mileage at installation if omitted at creation
+            $detectedOdometer = $trackerState->odometer ?? $trackerState->obd_odometer;
+
+            if (
+                ($vehicle->mileage === null || (int) $vehicle->mileage === 0)
+                && $detectedOdometer !== null
+                && $detectedOdometer > 0
+                && $detectedOdometer < 1_500_000
+            ) {
+                $vehicle->forceFill([
+                    'mileage' => (int) round($detectedOdometer),
+                ])->saveQuietly();
+            }
+
+            // 4. Evaluate Teltonika / OBD diagnostic, low-fuel & Green Driving alerts from position attributes
             $this->evaluatePositionDiagnostics($vehicle, $trackerState, $existingState);
 
             try {
                 broadcast(new VehicleTrackerStateUpdated($vehicle, $trackerState));
             } catch (Throwable $e) {
-                // The state write above already succeeded — a broadcast hiccup
-                // shouldn't fail/retry the whole ingestion job, it just means
-                // this one tick doesn't push live; the next report resyncs it.
                 Log::warning('Failed to broadcast vehicle tracker state update.', [
                     'vehicle_id' => $vehicle->id,
                     'error' => $e->getMessage(),

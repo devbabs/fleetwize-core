@@ -28,16 +28,33 @@ class VehicleController extends Controller
         $company = $this->currentCompany($request);
 
         $vehicles = $company->vehicles()
-            ->withCount(['faults' => fn ($query) => $query->whereNull('cleared_at')])
-            ->with('trackerState')
-            ->orderBy('license_plate')
+            ->with('trackerState:id,vehicle_id,odometer,obd_odometer,speed,ignition_on,is_moving,fuel_level,reported_at,device_status')
+            ->latest()
             ->paginate(15)
-            ->withQueryString()
-            ->through($this->mapVehicleSummary(...));
+            ->through(function (Vehicle $vehicle) {
+                $trackedOdo = $vehicle->trackerState?->odometer ?? $vehicle->trackerState?->obd_odometer;
+                $validTrackedKm = ($trackedOdo !== null && $trackedOdo > 0 && $trackedOdo < 1_500_000)
+                    ? (int) $trackedOdo
+                    : null;
 
-        return Inertia::render('company/vehicles/index', [
-            'vehicles' => $vehicles,
-        ]);
+                $creationKm = ($vehicle->mileage !== null && $vehicle->mileage > 0 && $vehicle->mileage < 1_500_000)
+                    ? (int) $vehicle->mileage
+                    : null;
+
+                return [
+                    'id' => $vehicle->id,
+                    'licensePlate' => $vehicle->license_plate,
+                    'make' => $vehicle->make,
+                    'model' => $vehicle->model,
+                    'name' => $vehicle->name,
+                    'category' => $vehicle->category,
+                    'fuelLevel' => $vehicle->trackerState?->fuel_level,
+                    // Only fall back to creation mileage if the tracker has no valid odometer
+                    'mileage' => $validTrackedKm ?? $creationKm,
+                    'openFaultsCount' => $vehicle->open_faults_count ?? 0,
+                    // ...remaining fields
+                ];
+            });
     }
 
     public function store(Request $request, SystemLogService $systemLog, TraccarService $traccar): RedirectResponse

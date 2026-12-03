@@ -1032,85 +1032,108 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                         <table className="w-full text-sm">
                             <thead className="border-b bg-muted/40 text-left text-xs tracking-wide text-muted-foreground uppercase">
                                 <tr>
-                                    <th className="px-6 py-3 font-medium">Start</th>
-                                    <th className="px-6 py-3 font-medium">Route</th>
+                                    <th className="px-6 py-3 font-medium">Start Time</th>
+                                    <th className="px-6 py-3 font-medium">End Time</th>
+                                    <th className="px-6 py-3 font-medium">Start Address</th>
+                                    <th className="px-6 py-3 font-medium">End Address</th>
                                     <th className="px-6 py-3 font-medium">Duration</th>
                                     <th className="px-6 py-3 font-medium">Distance</th>
                                     <th className="px-6 py-3 font-medium">Avg Speed</th>
                                     <th className="px-6 py-3 font-medium">Max Speed</th>
-                                    {/* <th className="px-6 py-3 font-medium">Driver</th> */}
                                     <th className="px-6 py-3 font-medium">Playback</th>
                                     <th className="px-6 py-3 font-medium"></th>
                                 </tr>
                             </thead>
 
                             <tbody className="divide-y divide-border">
-                                {vehicle.trips.map((trip) => (
-                                    <tr key={trip.id}>
-                                        <td className="px-6 py-3 text-foreground">
-                                            {formatDateTime(trip.startTime)}
-                                        </td>
+                                {vehicle.trips.map((trip) => {
+                                    const startLocation =
+                                        trip.startAddress ||
+                                        (trip.startLatitude !== null && trip.startLongitude !== null
+                                            ? `${Number(trip.startLatitude).toFixed(4)}, ${Number(trip.startLongitude).toFixed(4)}`
+                                            : null);
 
-                                        <td className="max-w-xs truncate px-6 py-3 text-muted-foreground">
-                                            {trip.startAddress || trip.endAddress
-                                                ? `${trip.startAddress ?? '—'} → ${trip.endAddress ?? '—'}`
-                                                : '—'}
-                                        </td>
+                                    const endLocation =
+                                        trip.endAddress ||
+                                        (trip.endLatitude !== null && trip.endLongitude !== null
+                                            ? `${Number(trip.endLatitude).toFixed(4)}, ${Number(trip.endLongitude).toFixed(4)}`
+                                            : null);
 
-                                        <td className="px-6 py-3 text-muted-foreground">
-                                            {trip.durationSeconds !== null
-                                                ? formatDuration(trip.durationSeconds)
-                                                : '—'}
-                                        </td>
+                                    return (
+                                        <tr key={trip.id} className="hover:bg-muted/30">
+                                            <td className="px-6 py-3 whitespace-nowrap text-foreground">
+                                                {formatDateTime(trip.startTime)}
+                                            </td>
 
-                                        <td className="px-6 py-3 text-muted-foreground">
-                                            {trip.distanceKm !== null
-                                                ? `${trip.distanceKm.toFixed(1)} km`
-                                                : '—'}
-                                        </td>
+                                            <td className="px-6 py-3 whitespace-nowrap text-foreground">
+                                                {formatDateTime(trip.endTime)}
+                                            </td>
 
-                                        <td className="px-6 py-3 text-muted-foreground">
-                                            {trip.averageSpeed !== null
-                                                ? `${Math.round(trip.averageSpeed)} km/h`
-                                                : '—'}
-                                        </td>
-
-                                        <td className="px-6 py-3 text-muted-foreground">
-                                            {trip.maxSpeed !== null
-                                                ? `${Math.round(trip.maxSpeed)} km/h`
-                                                : '—'}
-                                        </td>
-
-                                        {/* <td className="px-6 py-3 text-muted-foreground">
-                                            {trip.driverName ?? '—'}
-                                        </td> */}
-
-                                        <td>
-                                            <Button asChild size="sm">
-                                                <Link
-                                                    href={`/vehicles/${vehicle.id}/trips/${trip.id}/playback`}
-                                                >
-                                                    Playback
-                                                </Link>
-                                            </Button>
-                                        </td>
-
-                                        <td className="px-6 py-3 text-right">
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() => setSelectedTrip(trip)}
+                                            <td
+                                                className="max-w-[220px] truncate px-6 py-3 text-muted-foreground"
+                                                title={startLocation ?? undefined}
                                             >
-                                                Details
-                                            </Button>
-                                        </td>
-                                    </tr>
-                                ))}
+                                                {startLocation ?? '—'}
+                                            </td>
+
+                                            <td
+                                                className="max-w-[220px] truncate px-6 py-3 text-muted-foreground"
+                                                title={endLocation ?? undefined}
+                                            >
+                                                {endLocation ?? '—'}
+                                            </td>
+
+                                            <td className="px-6 py-3 whitespace-nowrap text-muted-foreground">
+                                                {trip.durationSeconds !== null
+                                                    ? formatDuration(trip.durationSeconds)
+                                                    : '—'}
+                                            </td>
+
+                                            <td className="px-6 py-3 whitespace-nowrap text-muted-foreground">
+                                                {trip.distanceKm !== null
+                                                    ? `${trip.distanceKm.toFixed(1)} km`
+                                                    : '—'}
+                                            </td>
+
+                                            <td className="px-6 py-3 whitespace-nowrap text-muted-foreground">
+                                                {trip.averageSpeed !== null
+                                                    ? `${Math.round(trip.averageSpeed)} km/h`
+                                                    : '—'}
+                                            </td>
+
+                                            <td className="px-6 py-3 whitespace-nowrap text-muted-foreground">
+                                                {trip.maxSpeed !== null
+                                                    ? `${Math.round(trip.maxSpeed)} km/h`
+                                                    : '—'}
+                                            </td>
+
+                                            <td className="px-6 py-3 whitespace-nowrap">
+                                                <Button asChild size="sm">
+                                                    <Link
+                                                        href={`/vehicles/${vehicle.id}/trips/${trip.id}/playback`}
+                                                    >
+                                                        Playback
+                                                    </Link>
+                                                </Button>
+                                            </td>
+
+                                            <td className="px-6 py-3 text-right whitespace-nowrap">
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() => setSelectedTrip(trip)}
+                                                >
+                                                    Details
+                                                </Button>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
 
                                 {vehicle.trips.length === 0 ? (
                                     <tr>
                                         <td
-                                            colSpan={7}
+                                            colSpan={10}
                                             className="px-6 py-10 text-center text-muted-foreground"
                                         >
                                             No trips recorded yet.

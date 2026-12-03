@@ -107,10 +107,25 @@ class TraccarService
             }
         }
 
-        return VehicleTrackerState::query()->updateOrCreate(
+        $trackerState = VehicleTrackerState::query()->updateOrCreate(
             ['vehicle_id' => $vehicle->id],
             $normalized,
         );
+
+        $detectedOdometer = $trackerState->odometer ?? $trackerState->obd_odometer;
+
+        if (
+            ($vehicle->mileage === null || (int) $vehicle->mileage === 0)
+            && $detectedOdometer !== null
+            && $detectedOdometer > 0
+            && $detectedOdometer < 1_500_000
+        ) {
+            $vehicle->forceFill([
+                'mileage' => (int) round($detectedOdometer),
+            ])->saveQuietly();
+        }
+
+        return $trackerState;
     }
 
     /**
