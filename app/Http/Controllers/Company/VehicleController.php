@@ -29,32 +29,50 @@ class VehicleController extends Controller
 
         $vehicles = $company->vehicles()
             ->with('trackerState:id,vehicle_id,odometer,obd_odometer,speed,ignition_on,is_moving,fuel_level,reported_at,device_status')
+            ->withCount([
+                'faults as open_faults_count' => fn ($query) => $query->whereNull('cleared_at'),
+            ])
             ->latest()
             ->paginate(15)
+            ->withQueryString()
             ->through(function (Vehicle $vehicle) {
                 $trackedOdo = $vehicle->trackerState?->odometer ?? $vehicle->trackerState?->obd_odometer;
-                $validTrackedKm = ($trackedOdo !== null && $trackedOdo > 0 && $trackedOdo < 1_500_000)
-                    ? (int) $trackedOdo
+                $validTrackedKm = ($trackedOdo !== null && (float) $trackedOdo > 0 && (float) $trackedOdo < 1_500_000)
+                    ? (int) round((float) $trackedOdo)
                     : null;
 
-                $creationKm = ($vehicle->mileage !== null && $vehicle->mileage > 0 && $vehicle->mileage < 1_500_000)
-                    ? (int) $vehicle->mileage
+                $creationKm = ($vehicle->mileage !== null && (float) $vehicle->mileage > 0 && (float) $vehicle->mileage < 1_500_000)
+                    ? (int) round((float) $vehicle->mileage)
                     : null;
 
                 return [
                     'id' => $vehicle->id,
+                    'name' => $vehicle->name,
                     'licensePlate' => $vehicle->license_plate,
                     'make' => $vehicle->make,
                     'model' => $vehicle->model,
-                    'name' => $vehicle->name,
+                    'year' => $vehicle->year,
+                    'color' => $vehicle->color,
                     'category' => $vehicle->category,
+                    'status' => $vehicle->status,
+                    'vin' => $vehicle->vin,
+                    'trackerImei' => $vehicle->obd_device_imei,
+                    'trackerPhoneNumber' => $vehicle->tracker_phone_number,
+                    'isOnline' => $vehicle->trackerState?->isOnline() ?? false,
+                    'liveStatus' => $vehicle->trackerState?->status() ?? 'offline',
+                    'speed' => $vehicle->trackerState?->speed,
+                    'reportedAt' => $vehicle->trackerState?->reported_at?->toIso8601String(),
                     'fuelLevel' => $vehicle->trackerState?->fuel_level,
-                    // Only fall back to creation mileage if the tracker has no valid odometer
+                    // Shows live/installed tracker odometer when available; falls back to creation mileage only when unavailable
                     'mileage' => $validTrackedKm ?? $creationKm,
-                    'openFaultsCount' => $vehicle->open_faults_count ?? 0,
-                    // ...remaining fields
+                    'baseMileage' => $creationKm,
+                    'openFaultsCount' => (int) ($vehicle->open_faults_count ?? 0),
                 ];
             });
+
+        return Inertia::render('company/vehicles/index', [
+            'vehicles' => $vehicles,
+        ]);
     }
 
     public function store(Request $request, SystemLogService $systemLog, TraccarService $traccar): RedirectResponse
