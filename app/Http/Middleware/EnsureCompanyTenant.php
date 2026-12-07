@@ -23,11 +23,29 @@ class EnsureCompanyTenant
 
     public function handle(Request $request, Closure $next): Response
     {
-        $company = $request->user()?->companyUser?->company;
+        $user = $request->user();
+        $impersonatedCompanyId = (int) $request->session()->get('impersonating_company_id');
+
+        if ($user?->is_admin && $impersonatedCompanyId > 0) {
+            $company = Company::query()
+                ->where('id', $impersonatedCompanyId)
+                ->where('slug', $request->route('company_slug'))
+                ->first();
+
+            if (! $company) {
+                $this->denyAccess($request);
+            }
+
+            $request->attributes->set('company', $company);
+
+            return $next($request);
+        }
+
+        $company = $user?->companyUser?->company;
 
         if (
             ! $company
-            || ! CompanyMembership::isCompanyAdmin($request->user(), $company)
+            || ! CompanyMembership::isCompanyAdmin($user, $company)
             || $company->slug !== $request->route('company_slug')
         ) {
             $this->denyAccess($request);

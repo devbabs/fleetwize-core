@@ -20,6 +20,8 @@ trait ResolvesCompany
 {
     protected function currentCompany(Request $request): Company
     {
-        return $request->attributes->get('company');
+        return $request->attributes->get('company')
+            ?? $request->user()?->companyUser?->company
+            ?? abort(403, 'Company context not resolved.');
     }
 }

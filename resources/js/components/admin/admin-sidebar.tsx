@@ -1,5 +1,15 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Building2, LayoutDashboard, ShieldCheck, Users } from 'lucide-react';
+import {
+    BellRing,
+    Building2,
+    Globe,
+    LayoutDashboard,
+    ScrollText,
+    ShieldCheck,
+    Truck,
+    Users,
+    Cpu,
+} from 'lucide-react';
 
 import { NavUser } from '@/components/nav-user';
 import {
@@ -15,10 +25,30 @@ import {
 } from '@/components/ui/sidebar';
 import type { NavItem } from '@/types';
 
-const navItems: NavItem[] = [
-    { title: 'Dashboard', href: '/admin/dashboard', icon: LayoutDashboard },
-    { title: 'Companies', href: '/admin/companies', icon: Building2 },
-    { title: 'Agents', href: '/admin/agents', icon: Users },
+const navGroups: { label: string; items: NavItem[] }[] = [
+    {
+        label: 'Platform',
+        items: [
+            { title: 'Dashboard', href: '/admin/dashboard', icon: LayoutDashboard },
+            { title: 'Global Live Map', href: '/admin/live-map', icon: Globe },
+        ],
+    },
+    {
+        label: 'Tenants & Fleet',
+        items: [
+            { title: 'Companies', href: '/admin/companies', icon: Building2 },
+            { title: 'All Vehicles', href: '/admin/vehicles', icon: Truck },
+            { title: 'Active Alarms', href: '/admin/alarms', icon: BellRing },
+            { title: 'Agents', href: '/admin/agents', icon: Users },
+            { title: 'Tracker Inventory', href: '/admin/trackers', icon: Cpu },
+        ],
+    },
+    {
+        label: 'Governance',
+        items: [
+            { title: 'Audit Logs', href: '/admin/audit-logs', icon: ScrollText },
+        ],
+    },
 ];
 
 export function AdminSidebar() {
@@ -45,30 +75,32 @@ export function AdminSidebar() {
             </SidebarHeader>
 
             <SidebarContent>
-                <SidebarGroup className="px-2 py-0">
-                    <SidebarGroupLabel>Platform</SidebarGroupLabel>
-                    <SidebarMenu>
-                        {navItems.map((item) => {
-                            const isActive = url === item.href || url.startsWith(`${String(item.href)}/`);
+                {navGroups.map((group) => (
+                    <SidebarGroup key={group.label} className="px-2 py-1">
+                        <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+                        <SidebarMenu>
+                            {group.items.map((item) => {
+                                const isActive = url === item.href || url.startsWith(`${String(item.href)}/`);
 
-                            return (
-                                <SidebarMenuItem key={item.title}>
-                                    <SidebarMenuButton
-                                        asChild
-                                        isActive={isActive}
-                                        tooltip={{ children: item.title }}
-                                        className="data-[active=true]:border-l-2 data-[active=true]:border-sidebar-primary data-[active=true]:bg-sidebar-primary/15 data-[active=true]:text-sidebar-primary"
-                                    >
-                                        <Link href={item.href} prefetch>
-                                            {item.icon && <item.icon />}
-                                            <span>{item.title}</span>
-                                        </Link>
-                                    </SidebarMenuButton>
-                                </SidebarMenuItem>
-                            );
-                        })}
-                    </SidebarMenu>
-                </SidebarGroup>
+                                return (
+                                    <SidebarMenuItem key={item.title}>
+                                        <SidebarMenuButton
+                                            asChild
+                                            isActive={isActive}
+                                            tooltip={{ children: item.title }}
+                                            className="data-[active=true]:border-l-2 data-[active=true]:border-sidebar-primary data-[active=true]:bg-sidebar-primary/15 data-[active=true]:text-sidebar-primary"
+                                        >
+                                            <Link href={item.href} prefetch>
+                                                {item.icon && <item.icon />}
+                                                <span>{item.title}</span>
+                                            </Link>
+                                        </SidebarMenuButton>
+                                    </SidebarMenuItem>
+                                );
+                            })}
+                        </SidebarMenu>
+                    </SidebarGroup>
+                ))}
             </SidebarContent>
 
             <SidebarFooter>

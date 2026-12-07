@@ -233,7 +233,10 @@ class User extends Authenticatable implements PasskeyUser
 
     public function permissionsForCompany(Company $company): array
     {
-        if ((bool) $this->is_root_user) {
+        $isImpersonatingCompany = (bool) $this->is_admin
+            && (int) session('impersonating_company_id') === (int) $company->id;
+
+        if ((bool) $this->is_root_user || $isImpersonatingCompany) {
             return Permission::query()
                 ->where('status', 1)
                 ->pluck('slug')

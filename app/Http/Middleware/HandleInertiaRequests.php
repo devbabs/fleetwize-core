@@ -49,6 +49,14 @@ class HandleInertiaRequests extends Middleware
             'portal' => $portal['portal'],
             'company' => $portal['company'],
             'workshop' => $portal['workshop'],
+            'impersonation' => fn () => $request->session()->has('impersonating_company_id')
+                ? [
+                    'active' => true,
+                    'companyId' => $request->session()->get('impersonating_company_id'),
+                    'companyName' => $request->session()->get('impersonating_company_name'),
+                    'exitUrl' => route('admin.impersonate.exit'),
+                ]
+                : null,
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];
     }
