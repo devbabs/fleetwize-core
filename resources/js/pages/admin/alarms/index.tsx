@@ -12,7 +12,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import AdminLayout from '@/layouts/admin/admin-layout';
-import { getEventTypeLabel } from '@/lib/alarm-definitions';
+import { getEventTypeLabel } from '@/lib/alarm-definition';
 import type { Paginated } from '@/types/pagination';
 
 interface AlarmRow {

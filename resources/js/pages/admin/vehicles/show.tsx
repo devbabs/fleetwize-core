@@ -19,7 +19,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import AdminLayout from '@/layouts/admin/admin-layout';
-import { getEventTypeLabel } from '@/lib/alarm-definitions';
+import { getEventTypeLabel } from '@/lib/alarm-definition';
 
 type TabKey = 'overview' | 'trips' | 'alerts' | 'compliance';
 
