@@ -24,4 +24,9 @@ class MaintenanceAlert extends Model
     {
         return $this->belongsTo(MaintenanceSchedule::class);
     }
+
+    public function schedule(): BelongsTo
+    {
+        return $this->belongsTo(MaintenanceSchedule::class, 'maintenance_schedule_id');
+    }
 }
