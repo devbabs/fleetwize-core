@@ -643,15 +643,15 @@ export default function DriversIndex({
                                 <th className="px-6 py-3 font-medium">
                                     Assigned Vehicle
                                 </th>
-                                <th className="px-6 py-3 font-medium">
+                                {/* <th className="px-6 py-3 font-medium">
                                     Check-ins
-                                </th>
-                                <th className="px-6 py-3 font-medium">
+                                </th> */}
+                                {/* <th className="px-6 py-3 font-medium">
                                     Last Check-in
                                 </th>
                                 <th className="px-6 py-3 font-medium">
                                     Status
-                                </th>
+                                </th> */}
                                 <th className="px-6 py-3 font-medium"></th>
                             </tr>
                         </thead>
@@ -680,7 +680,7 @@ export default function DriversIndex({
                                     <td className="px-6 py-3 text-muted-foreground">
                                         {member.assignedVehicle?.label ?? '—'}
                                     </td>
-                                    <td className="px-6 py-3 text-muted-foreground">
+                                    {/* <td className="px-6 py-3 text-muted-foreground">
                                         {member.checkInsCount}
                                     </td>
                                     <td className="px-6 py-3 text-muted-foreground">
@@ -691,7 +691,7 @@ export default function DriversIndex({
                                         <Badge variant="secondary">
                                             {member.currentStatus ?? 'Offline'}
                                         </Badge>
-                                    </td>
+                                    </td> */}
                                     <td className="px-6 py-3 text-right">
                                         <div className="flex justify-end gap-2">
                                             {can('staff.update') ? (
