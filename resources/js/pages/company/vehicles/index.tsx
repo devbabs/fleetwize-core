@@ -24,6 +24,10 @@ import type { VehicleLiveUpdate } from '@/hooks/use-vehicle-live-updates';
 import CompanyLayout from '@/layouts/company/company-layout';
 import type { Paginated } from '@/types/pagination';
 import {usePermission} from '@/hooks/use-permission';
+import {
+    resolveVehicleStatus,
+    VehicleStatusBadge,
+} from '@/components/company/vehicle-status-badge';
 
 type VehicleRow = {
     id: number;
@@ -38,7 +42,7 @@ type VehicleRow = {
     speed: number | null;
     fuelLevel: number | null;
     openFaultsCount: number;
-    lastSeenAt: string | null;
+    reportedAt: string | null;
 };
 
 type VehicleFormValues = {
@@ -81,52 +85,53 @@ function mergeLiveUpdate(vehicle: VehicleRow, update?: VehicleLiveUpdate): Vehic
         isOnline: update.isOnline,
         speed: update.speed,
         fuelLevel: update.fuelLevel,
-        lastSeenAt: update.reportedAt,
+        reportedAt: update.reportedAt,
+        status: live.status ?? row.status,
     };
 }
 
-function getComputedStatus(vehicle: VehicleRow): 'moving' | 'online_idle' | 'idle' | 'offline' {
-    if (!vehicle.lastSeenAt) {
-        return 'offline';
-    }
+// function getComputedStatus(vehicle: VehicleRow): 'moving' | 'online_idle' | 'idle' | 'offline' {
+//     if (!vehicle.lastSeenAt) {
+//         return 'offline';
+//     }
 
-    const diffMs = Date.now() - new Date(vehicle.lastSeenAt).getTime();
+//     const diffMs = Date.now() - new Date(vehicle.lastSeenAt).getTime();
 
-    // Over 1 hour ago
-    if (diffMs > 3600_000) {
-        return 'offline';
-    }
+//     // Over 1 hour ago
+//     if (diffMs > 3600_000) {
+//         return 'offline';
+//     }
 
-    // Between 5 mins and 60 mins ago
-    if (diffMs > 300_000) {
-        return 'idle';
-    }
+//     // Between 5 mins and 60 mins ago
+//     if (diffMs > 300_000) {
+//         return 'idle';
+//     }
 
-    // Within last 5 mins
-    if ((vehicle.speed ?? 0) > 5) {
-        return 'moving';
-    }
+//     // Within last 5 mins
+//     if ((vehicle.speed ?? 0) > 5) {
+//         return 'moving';
+//     }
 
-    return 'online_idle';
-}
+//     return 'online_idle';
+// }
 
-function statusBadge(vehicle: VehicleRow) {
-    const status = getComputedStatus(vehicle);
+// function statusBadge(vehicle: VehicleRow) {
+//     const status = getComputedStatus(vehicle);
 
-    if (status === 'moving') {
-        return <Badge className="border-transparent bg-brand-green/15 text-brand-green">Moving</Badge>;
-    }
+//     if (status === 'moving') {
+//         return <Badge className="border-transparent bg-brand-green/15 text-brand-green">Moving</Badge>;
+//     }
 
-    if (status === 'online_idle') {
-        return <Badge variant="secondary">Online - Idle</Badge>;
-    }
+//     if (status === 'online_idle') {
+//         return <Badge variant="secondary">Online - Idle</Badge>;
+//     }
 
-    if (status === 'idle') {
-        return <Badge variant="secondary" className="bg-amber-500/15 text-amber-600">Idle</Badge>;
-    }
+//     if (status === 'idle') {
+//         return <Badge variant="secondary" className="bg-amber-500/15 text-amber-600">Idle</Badge>;
+//     }
 
-    return <Badge variant="outline">Offline</Badge>;
-}
+//     return <Badge variant="outline">Offline</Badge>;
+// }
 
 function VehicleForm({
     initial,
@@ -428,7 +433,15 @@ return;
                                         {[vehicle.make, vehicle.model].filter(Boolean).join(' ') || vehicle.name || '—'}
                                     </td>
                                     <td className="px-6 py-3 text-muted-foreground capitalize">{vehicle.category}</td>
-                                    <td className="px-6 py-3">{statusBadge(vehicle)}</td>
+                                    <td className="px-6 py-3">
+                                        <VehicleStatusBadge
+                                            status={resolveVehicleStatus({
+                                                reportedAt: vehicle.reportedAt,
+                                                speed: vehicle.speed,
+                                                fallbackStatus: vehicle.status,
+                                            })}
+                                        />
+                                    </td>
                                     <td className="px-6 py-3 text-muted-foreground">
                                         {vehicle.fuelLevel !== null ? `${Math.round(vehicle.fuelLevel)}L` : '—'}
                                     </td>

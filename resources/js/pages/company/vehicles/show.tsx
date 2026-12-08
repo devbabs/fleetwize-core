@@ -22,6 +22,10 @@ import {
     type AlarmDefinition,
 } from '@/lib/alarm-definition';
 import {usePermission} from '@/hooks/use-permission';
+import {
+    resolveVehicleStatus,
+    VehicleStatusBadge,
+} from '@/components/company/vehicle-status-badge';
 
 type Trip = {
     id: number;
@@ -249,32 +253,32 @@ function formatDate(value: string | null) {
     });
 }
 
-function resolveTrackerStatus(
-    liveState: VehicleDetail['liveState'],
-    fallbackStatus?: string
-): 'moving' | 'online_idle' | 'idle' | 'offline' {
-    const reportedAt = liveState?.reportedAt;
+// function resolveTrackerStatus(
+//     liveState: VehicleDetail['liveState'],
+//     fallbackStatus?: string
+// ): 'moving' | 'online_idle' | 'idle' | 'offline' {
+//     const reportedAt = liveState?.reportedAt;
 
-    if (!reportedAt) {
-        return (fallbackStatus as any) ?? 'offline';
-    }
+//     if (!reportedAt) {
+//         return (fallbackStatus as any) ?? 'offline';
+//     }
 
-    const diffMs = Date.now() - new Date(reportedAt).getTime();
+//     const diffMs = Date.now() - new Date(reportedAt).getTime();
 
-    if (diffMs > 3600_000) {
-        return 'offline';
-    }
+//     if (diffMs > 3600_000) {
+//         return 'offline';
+//     }
 
-    if (diffMs > 300_000) {
-        return 'idle';
-    }
+//     if (diffMs > 300_000) {
+//         return 'idle';
+//     }
 
-    if ((liveState?.speed ?? 0) > 5) {
-        return 'moving';
-    }
+//     if ((liveState?.speed ?? 0) > 5) {
+//         return 'moving';
+//     }
 
-    return 'online_idle';
-}
+//     return 'online_idle';
+// }
 
 function severityBadge(severity: number | null) {
     if (severity !== null && severity >= 4) {
@@ -340,19 +344,19 @@ function getVehicleStatus(liveState: VehicleDetail['liveState'], isOnline: boole
     return 'online_idle';
 }
 
-function renderVehicleStatusBadge(status: string | undefined, isOnline: boolean) {
-    switch (status) {
-        case 'moving':
-            return <Badge className="border-transparent bg-brand-green/15 text-brand-green">Moving</Badge>;
-        case 'online_idle':
-            return <Badge variant="secondary">Online - Idle</Badge>;
-        case 'idle':
-            return <Badge variant="secondary" className="bg-amber-500/15 text-amber-600">Idle</Badge>;
-        case 'offline':
-        default:
-            return <Badge variant="outline">Offline</Badge>;
-    }
-}
+// function renderVehicleStatusBadge(status: string | undefined, isOnline: boolean) {
+//     switch (status) {
+//         case 'moving':
+//             return <Badge className="border-transparent bg-brand-green/15 text-brand-green">Moving</Badge>;
+//         case 'online_idle':
+//             return <Badge variant="secondary">Online - Idle</Badge>;
+//         case 'idle':
+//             return <Badge variant="secondary" className="bg-amber-500/15 text-amber-600">Idle</Badge>;
+//         case 'offline':
+//         default:
+//             return <Badge variant="outline">Offline</Badge>;
+//     }
+// }
 
 const formatDuration = (seconds: number): string => {
     const hours = Math.floor(seconds / 3600);
@@ -710,10 +714,13 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                         {vehicle.color ? ` · ${vehicle.color}` : ''}
                     </p>
                 </div>
-                {renderVehicleStatusBadge(
-                    resolveTrackerStatus(vehicle.liveState, vehicle.liveState?.status),
-                    vehicle.isOnline
-                )}
+                <VehicleStatusBadge
+                    status={resolveVehicleStatus({
+                        reportedAt: vehicle.liveState?.reportedAt,
+                        speed: vehicle.liveState?.speed,
+                        fallbackStatus: vehicle.liveState?.status,
+                    })}
+                />
             </div>
 
             <div className="flex gap-1 border-b border-border">
