@@ -230,6 +230,25 @@ return '—';
     return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+function formatDate(value: string | null) {
+    if (!value) {
+        return '—';
+    }
+
+    const datePart = value.split('T')[0];
+    const [year, month, day] = datePart.split('-').map(Number);
+
+    if (year && month && day) {
+        return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+            dateStyle: 'medium',
+        });
+    }
+
+    return new Date(value).toLocaleDateString(undefined, {
+        dateStyle: 'medium',
+    });
+}
+
 function resolveTrackerStatus(
     liveState: VehicleDetail['liveState'],
     fallbackStatus?: string
@@ -1865,9 +1884,7 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                                             </td>
 
                                             <td className="px-6 py-3 text-muted-foreground">
-                                                {doc.expiresAt
-                                                    ? formatDateTime(doc.expiresAt)
-                                                    : '—'}
+                                                {doc.expiresAt ? formatDate(doc.expiresAt) : '—'}
                                             </td>
 
                                             <td className="px-6 py-3 capitalize">
