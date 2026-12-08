@@ -401,6 +401,32 @@ const ROUTINE_EVENT_TYPES = new Set([
     'queuedCommandSent',
 ]);
 
+// Inside VehicleShow component state:
+const [acknowledgingId, setAcknowledgingId] = useState<number | null>(null);
+
+const handleAcknowledgeEvent = (eventId: number) => {
+    setAcknowledgingId(eventId);
+
+    router.patch(
+        `/alarms/${eventId}/clear`,
+        {},
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                setVehicle((prev) => ({
+                    ...prev,
+                    events: prev.events.map((item) =>
+                        item.id === eventId
+                            ? { ...item, acknowledgedAt: new Date().toISOString() }
+                            : item,
+                    ),
+                }));
+            },
+            onFinish: () => setAcknowledgingId(null),
+        },
+    );
+};
+
 function eventSeverityBadge(severity: AlarmDefinition['severity'], label: string) {
     if (severity === 'critical') {
         return <Badge variant="destructive">{label}</Badge>;
@@ -1415,19 +1441,21 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                                         <th className="px-6 py-3 font-medium">Event / Alarm</th>
                                         <th className="px-6 py-3 font-medium">Logged</th>
                                         <th className="px-6 py-3 font-medium">Meaning &amp; Trigger Condition</th>
+                                        <th className="px-6 py-3 text-right font-medium">Action</th>
                                     </tr>
                                 </thead>
 
                                 <tbody className="divide-y divide-border">
                                     {filteredEvents.map((event) => {
                                         const def = resolveEventDefinition(event);
+                                        const isRoutine = ROUTINE_EVENT_TYPES.has(event.eventType);
 
                                         return (
                                             <tr key={event.id}>
                                                 <td className="px-6 py-3 whitespace-nowrap">
                                                     {eventSeverityBadge(
                                                         def.severity,
-                                                        getEventTypeLabel(event.eventType)
+                                                        getEventTypeLabel(event.eventType),
                                                     )}
                                                 </td>
 
@@ -1446,6 +1474,25 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                                                             : ''}
                                                     </p>
                                                 </td>
+
+                                                <td className="px-6 py-3 text-right whitespace-nowrap">
+                                                    {isRoutine ? (
+                                                        <span className="text-xs text-muted-foreground">—</span>
+                                                    ) : event.acknowledgedAt ? (
+                                                        <Badge variant="outline">Acknowledged</Badge>
+                                                    ) : (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline"
+                                                            disabled={acknowledgingId === event.id}
+                                                            onClick={() => handleAcknowledgeEvent(event.id)}
+                                                        >
+                                                            {acknowledgingId === event.id
+                                                                ? 'Acknowledging...'
+                                                                : 'Acknowledge'}
+                                                        </Button>
+                                                    )}
+                                                </td>
                                             </tr>
                                         );
                                     })}
@@ -1453,7 +1500,7 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                                     {filteredEvents.length === 0 ? (
                                         <tr>
                                             <td
-                                                colSpan={3}
+                                                colSpan={4}
                                                 className="px-6 py-10 text-center text-muted-foreground"
                                             >
                                                 No events match the selected filter.

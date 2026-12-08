@@ -32,6 +32,7 @@ type AlarmEvent = {
     eventType: string;
     alarm: string | null;
     logTime: string | null;
+    acknowledgedAt?: string | null;
     attributes: Record<string, unknown>;
 };
 
@@ -63,6 +64,17 @@ function severityBadge(severity: AlarmDefinition['severity'], label: string) {
 }
 
 //end of new type for alarm definitions
+
+const ROUTINE_EVENT_TYPES = new Set([
+    'ignitionOn',
+    'ignitionOff',
+    'deviceMoving',
+    'deviceStopped',
+    'deviceOnline',
+    'deviceOffline',
+    'queuedCommandSent',
+    'commandResult',
+]);
 
 const eventTypeLabels: Record<string, string> = {
     ignitionOn: 'Ignition On',
@@ -324,7 +336,8 @@ export default function AlarmsIndex({
                                 <th className="px-6 py-3 font-medium">Logged</th>
                                 <th className="px-6 py-3 font-medium">Vehicle</th>
                                 <th className="px-6 py-3 font-medium">Alarm Sub-Type</th>
-                                <th className="px-6 py-3 font-medium">Meaning & Trigger Condition</th>
+                                <th className="px-6 py-3 font-medium">Meaning &amp; Trigger Condition</th>
+                                <th className="px-6 py-3 text-right font-medium">Action</th>
                             </tr>
                         </thead>
 
@@ -333,6 +346,7 @@ export default function AlarmsIndex({
                                 const def = resolveEventDefinition(event);
                                 const eventTypeLabel =
                                     EVENT_DEFINITIONS[event.eventType]?.label ?? event.eventType;
+                                const isRoutine = ROUTINE_EVENT_TYPES.has(event.eventType);
 
                                 return (
                                     <tr key={event.id}>
@@ -365,6 +379,16 @@ export default function AlarmsIndex({
                                                     : ''}
                                             </p>
                                         </td>
+
+                                        <td className="px-6 py-3 text-right whitespace-nowrap">
+                                            {isRoutine ? (
+                                                <span className="text-xs text-muted-foreground">—</span>
+                                            ) : event.acknowledgedAt ? (
+                                                <Badge variant="outline">Acknowledged</Badge>
+                                            ) : (
+                                                <AcknowledgeButton eventId={event.id} />
+                                            )}
+                                        </td>
                                     </tr>
                                 );
                             })}
@@ -372,7 +396,7 @@ export default function AlarmsIndex({
                             {events.data.length === 0 ? (
                                 <tr>
                                     <td
-                                        colSpan={5}
+                                        colSpan={6}
                                         className="px-6 py-10 text-center text-muted-foreground"
                                     >
                                         No events logged yet.
