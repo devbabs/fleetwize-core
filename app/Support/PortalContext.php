@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Company;
+use App\Models\CompanyUser;
 use App\Models\Workshop;
 use Illuminate\Http\Request;
 
@@ -39,7 +40,8 @@ class PortalContext
                 return $none;
             }
 
-            $companyUser = $user->companyUsers()
+            $companyUser = CompanyUser::query()
+                ->where('user_id', $user->id)
                 ->where('company_id', $company->id)
                 ->first();
 

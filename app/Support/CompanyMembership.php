@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Company;
+use App\Models\CompanyUser;
 use App\Models\User;
 
 /**
@@ -21,7 +22,8 @@ class CompanyMembership
             return false;
         }
 
-        $companyUser = $user->companyUsers()
+        $companyUser = CompanyUser::query()
+            ->where('user_id', $user->id)
             ->where('company_id', $company->id)
             ->first();
 
@@ -40,7 +42,8 @@ class CompanyMembership
             return true;
         }
 
-        $belongsToCompany = $user->companyUsers()
+        $belongsToCompany = CompanyUser::query()
+            ->where('user_id', $user->id)
             ->where('company_id', $company->id)
             ->exists();
 
