@@ -231,9 +231,14 @@ class User extends Authenticatable implements PasskeyUser
         return $this->belongsTo(City::class);
     }
 
+    public function companyUsers(): HasMany
+    {
+        return $this->hasMany(CompanyUser::class);
+    }
+
     public function permissionsForCompany(Company $company): array
     {
-        $isImpersonatingCompany = (bool) $this->is_admin
+        $isImpersonatingCompany = (bool) ($this->admin || $this->is_admin)
             && (int) session('impersonating_company_id') === (int) $company->id;
 
         if ((bool) $this->is_root_user || $isImpersonatingCompany) {
@@ -255,11 +260,17 @@ class User extends Authenticatable implements PasskeyUser
                 ->all();
         }
 
-        return $this->roles()
+        $assignedRolePermissions = $companyUser?->assignedRole?->permissions
+            ?->pluck('slug') ?? collect();
+
+        $pivotRolePermissions = $this->roles()
             ->where('roles.company_id', $company->id)
             ->with('permissions:id,slug')
             ->get()
-            ->flatMap(fn (Role $role) => $role->permissions->pluck('slug'))
+            ->flatMap(fn (Role $role) => $role->permissions->pluck('slug'));
+
+        return $assignedRolePermissions
+            ->merge($pivotRolePermissions)
             ->unique()
             ->values()
             ->all();
