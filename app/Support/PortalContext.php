@@ -33,16 +33,22 @@ class PortalContext
         if (self::isCompanySubdomain($request)) {
             $host = $request->getHost();
             $companySlug = explode('.', $host)[0];
-            $companyUser = $user->companyUser;
+            $company = Company::query()->where('slug', $companySlug)->first();
 
-            if ($companyUser && $companyUser->company->slug === $companySlug) {
-                if ($companyUser->role === 'workshop-admin' && $user->workshop) {
-                    return ['portal' => 'workshop', 'company' => $companyUser->company, 'workshop' => $user->workshop];
-                }
+            if (! $company) {
+                return $none;
+            }
 
-                if ($companyUser->role === 'admin') {
-                    return ['portal' => 'company', 'company' => $companyUser->company, 'workshop' => null];
-                }
+            $companyUser = $user->companyUsers()
+                ->where('company_id', $company->id)
+                ->first();
+
+            if ($companyUser && $companyUser->role === 'workshop-admin' && $user->workshop) {
+                return ['portal' => 'workshop', 'company' => $company, 'workshop' => $user->workshop];
+            }
+
+            if (CompanyMembership::canAccessCompanyPortal($user, $company)) {
+                return ['portal' => 'company', 'company' => $company, 'workshop' => null];
             }
 
             return $none;
@@ -59,14 +65,6 @@ class PortalContext
         return $none;
     }
 
-    /**
-     * True only for a genuine {company_slug}.{tenant_domain} host. app_host
-     * (app.fleetwize.io) is itself a subdomain of tenant_domain but is the
-     * main app's own non-tenant host — excluding it explicitly here is what
-     * stops the super-admin/agent logging in there from being misidentified
-     * as a company user with no matching company (see LoginResponse, which
-     * shares this same check rather than keeping its own copy).
-     */
     public static function isCompanySubdomain(Request $request): bool
     {
         $host = $request->getHost();

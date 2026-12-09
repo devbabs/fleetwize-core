@@ -17,10 +17,38 @@ class CompanyMembership
 {
     public static function isCompanyAdmin(?User $user, Company $company): bool
     {
-        $companyUser = $user?->companyUser;
+        if (! $user) {
+            return false;
+        }
 
-        return $companyUser
+        $companyUser = $user->companyUsers()
+            ->where('company_id', $company->id)
+            ->first();
+
+        return $companyUser !== null
             && $companyUser->role === 'admin'
-            && $companyUser->company_id === $company->id;
+            && (int) $companyUser->company_id === (int) $company->id;
+    }
+
+    public static function canAccessCompanyPortal(?User $user, Company $company): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        if ($user->admin && (int) session('impersonating_company_id') === (int) $company->id) {
+            return true;
+        }
+
+        $belongsToCompany = $user->companyUsers()
+            ->where('company_id', $company->id)
+            ->exists();
+
+        if (! $belongsToCompany) {
+            return false;
+        }
+
+        return (bool) $user->is_root_user
+            || $user->hasCompanyPermission($company, 'overview.view');
     }
 }

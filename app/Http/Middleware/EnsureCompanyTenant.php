@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Http\Middleware\Concerns\LogsOutUnauthorizedTenant;
+use App\Models\Company;
 use App\Support\CompanyMembership;
 use Closure;
 use Illuminate\Http\Request;
@@ -24,30 +25,13 @@ class EnsureCompanyTenant
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
-        $impersonatedCompanyId = (int) $request->session()->get('impersonating_company_id');
+        $companySlug = (string) $request->route('company_slug');
 
-        if ($user?->is_admin && $impersonatedCompanyId > 0) {
-            $company = Company::query()
-                ->where('id', $impersonatedCompanyId)
-                ->where('slug', $request->route('company_slug'))
-                ->first();
+        $company = $companySlug !== ''
+            ? Company::query()->where('slug', $companySlug)->first()
+            : null;
 
-            if (! $company) {
-                $this->denyAccess($request);
-            }
-
-            $request->attributes->set('company', $company);
-
-            return $next($request);
-        }
-
-        $company = $user?->companyUser?->company;
-
-        if (
-            ! $company
-            || ! CompanyMembership::isCompanyAdmin($user, $company)
-            || $company->slug !== $request->route('company_slug')
-        ) {
+        if (! $company || ! CompanyMembership::canAccessCompanyPortal($user, $company)) {
             $this->denyAccess($request);
         }
 

@@ -19,5 +19,5 @@ use Illuminate\Support\Facades\Broadcast;
 */
 
 Broadcast::channel('company.{company}.vehicles', function (?User $user, Company $company) {
-    return CompanyMembership::isCompanyAdmin($user, $company);
+    return CompanyMembership::canAccessCompanyPortal($user, $company);
 });
