@@ -6,6 +6,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import CompanyLayout from '@/layouts/company/company-layout';
+import { X } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import type { Paginated } from '@/types/pagination';
 import {
     Select,
@@ -44,6 +47,9 @@ type VehicleOption = {
 type Filters = {
     vehicle_id?: string | null;
     event_type?: string | null;
+    priority?: string | null;
+    date_from?: string | null;
+    date_to?: string | null;
 };
 
 type Props = {
@@ -184,148 +190,189 @@ export default function AlarmsIndex({
     console.log('eventTypes:', eventTypes);
     console.log('filters:', filters);
 
+    const applyFilters = (next: Partial<Filters>) => {
+        const merged: Filters = {
+            vehicle_id: filters.vehicle_id ?? null,
+            event_type: filters.event_type ?? null,
+            priority: filters.priority ?? null,
+            date_from: filters.date_from ?? null,
+            date_to: filters.date_to ?? null,
+            ...next,
+        };
+
+        router.get(
+            '/alarms',
+            {
+                vehicle_id: merged.vehicle_id || undefined,
+                event_type: merged.event_type || undefined,
+                priority: merged.priority || undefined,
+                date_from: merged.date_from || undefined,
+                date_to: merged.date_to || undefined,
+            },
+            {
+                preserveState: true,
+                replace: true,
+            },
+        );
+    };
+
+    const hasActiveFilters = Boolean(
+        filters.vehicle_id ||
+            filters.event_type ||
+            filters.priority ||
+            filters.date_from ||
+            filters.date_to,
+    );
+
     return (
         <CompanyLayout title="Alarms & Alerts">
             <Head title="Alarms & Alerts" />
 
-            <div className="mb-4 flex items-center gap-4">
-                <Select
-                    value={filters.vehicle_id ?? 'all'}
-                    onValueChange={(value) => {
-                        router.get(
-                            '/alarms',
-                            {
-                                vehicle_id:
-                                    value === 'all' ? undefined : value,
-                                event_type:
-                                    filters.event_type || undefined,
-                            },
-                            {
-                                preserveState: true,
-                                replace: true,
-                            },
-                        );
-                    }}
-                >
-                    <SelectTrigger className="w-[240px]">
-                        <SelectValue placeholder="Filter by vehicle" />
-                    </SelectTrigger>
+            <div className="mb-4 flex flex-wrap items-end gap-3">
+                <div className="grid gap-1.5">
+                    <Label htmlFor="filter-vehicle" className="text-xs text-muted-foreground">
+                        Vehicle
+                    </Label>
+                    <Select
+                        value={filters.vehicle_id ? String(filters.vehicle_id) : 'all'}
+                        onValueChange={(value) =>
+                            applyFilters({
+                                vehicle_id: value === 'all' ? null : value,
+                            })
+                        }
+                    >
+                        <SelectTrigger id="filter-vehicle" className="w-[200px]">
+                            <SelectValue placeholder="All Vehicles" />
+                        </SelectTrigger>
 
-                    <SelectContent className="z-[9999]">
-                        <SelectItem value="all">
-                            All Vehicles
-                        </SelectItem>
+                        <SelectContent className="z-[9999]">
+                            <SelectItem value="all">All Vehicles</SelectItem>
 
-                        {vehicles.map((vehicle) => (
-                            <SelectItem
-                                key={vehicle.id}
-                                value={String(vehicle.id)}
-                            >
-                                {vehicle.license_plate}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-
-                <Select
-                    value={filters.event_type ?? 'all'}
-                    onValueChange={(value) => {
-                        router.get(
-                            '/alarms',
-                            {
-                                vehicle_id:
-                                    filters.vehicle_id || undefined,
-                                event_type:
-                                    value === 'all' ? undefined : value,
-                            },
-                            {
-                                preserveState: true,
-                                replace: true,
-                            },
-                        );
-                    }}
-                >
-                    <SelectTrigger className="w-[240px]">
-                        <SelectValue placeholder="Filter by event type" />
-                    </SelectTrigger>
-
-                    <SelectContent className="z-[9999]">
-                        <SelectItem value="all">
-                            All Event Types
-                        </SelectItem>
-
-                        {eventTypes.map((type) => (
-                            <SelectItem key={type} value={type}>
-                                {getEventTypeLabel(type)}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-            </div>
-
-            {/* <Card className="overflow-hidden py-0">
-                <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                        <thead className="border-b bg-muted/40 text-left text-xs tracking-wide text-muted-foreground uppercase">
-                            <tr>
-                                <th className="px-6 py-3 font-medium">Event Type</th>
-                                <th className="px-6 py-3 font-medium">Logged</th>
-                                <th className="px-6 py-3 font-medium">Vehicle</th>
-                                <th className="px-6 py-3 font-medium">Alarm</th>
-                                <th className="px-6 py-3 font-medium">Details</th>
-                            </tr>
-                        </thead>
-
-                        <tbody className="divide-y divide-border">
-                            {events.data.map((event) => (
-                                <tr key={event.id}>
-                                    <td className="px-6 py-3">
-                                        <Badge variant="outline">
-                                            {event.eventType}
-                                        </Badge>
-                                    </td>
-
-                                    <td className="px-6 py-3 text-muted-foreground">
-                                        {formatDateTime(event.logTime)}
-                                    </td>
-
-                                    <td className="px-6 py-3 font-medium text-foreground">
-                                        {event.vehicle}
-                                    </td>
-
-                                    <td className="px-6 py-3 text-muted-foreground">
-                                        {event.alarm || '—'}
-                                    </td>
-
-                                    <td className="px-6 py-3 text-muted-foreground">
-                                        {event.attributes?.message
-                                            ? String(event.attributes.message)
-                                            : '—'}
-                                    </td>
-                                </tr>
+                            {vehicles.map((vehicle) => (
+                                <SelectItem
+                                    key={vehicle.id}
+                                    value={String(vehicle.id)}
+                                >
+                                    {vehicle.license_plate}
+                                </SelectItem>
                             ))}
-
-                            {events.data.length === 0 ? (
-                                <tr>
-                                    <td
-                                        colSpan={5}
-                                        className="px-6 py-10 text-center text-muted-foreground"
-                                    >
-                                        No events logged yet.
-                                    </td>
-                                </tr>
-                            ) : null}
-                        </tbody>
-                    </table>
+                        </SelectContent>
+                    </Select>
                 </div>
 
-                <Pagination
-                    links={events.links}
-                    from={events.from}
-                    to={events.to}
-                    total={events.total}
-                />
-            </Card> */}
+                <div className="grid gap-1.5">
+                    <Label htmlFor="filter-priority" className="text-xs text-muted-foreground">
+                        Priority Level
+                    </Label>
+                    <Select
+                        value={filters.priority ?? 'all'}
+                        onValueChange={(value) =>
+                            applyFilters({
+                                priority: value === 'all' ? null : value,
+                                event_type: null,
+                            })
+                        }
+                    >
+                        <SelectTrigger id="filter-priority" className="w-[220px]">
+                            <SelectValue placeholder="All Priorities" />
+                        </SelectTrigger>
+
+                        <SelectContent className="z-[9999]">
+                            <SelectItem value="all">All Priorities</SelectItem>
+                            <SelectItem value="crucial">Crucial (Critical &amp; Warning)</SelectItem>
+                            <SelectItem value="critical">Critical</SelectItem>
+                            <SelectItem value="warning">Warning</SelectItem>
+                            <SelectItem value="info">Info / Routine</SelectItem>
+                        </SelectContent>
+                    </Select>
+                </div>
+
+                <div className="grid gap-1.5">
+                    <Label htmlFor="filter-event-type" className="text-xs text-muted-foreground">
+                        Single Event Type
+                    </Label>
+                    <Select
+                        value={filters.event_type ?? 'all'}
+                        onValueChange={(value) =>
+                            applyFilters({
+                                event_type: value === 'all' ? null : value,
+                                priority: null,
+                            })
+                        }
+                    >
+                        <SelectTrigger id="filter-event-type" className="w-[220px]">
+                            <SelectValue placeholder="All Event Types" />
+                        </SelectTrigger>
+
+                        <SelectContent className="z-[9999]">
+                            <SelectItem value="all">All Event Types</SelectItem>
+
+                            {eventTypes.map((type) => (
+                                <SelectItem key={type} value={type}>
+                                    {getEventTypeLabel(type)}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+
+                <div className="grid gap-1.5">
+                    <Label htmlFor="filter-date-from" className="text-xs text-muted-foreground">
+                        From Date
+                    </Label>
+                    <Input
+                        id="filter-date-from"
+                        type="date"
+                        className="w-[160px]"
+                        value={filters.date_from ?? ''}
+                        max={filters.date_to ?? undefined}
+                        onChange={(e) =>
+                            applyFilters({
+                                date_from: e.target.value || null,
+                            })
+                        }
+                    />
+                </div>
+
+                <div className="grid gap-1.5">
+                    <Label htmlFor="filter-date-to" className="text-xs text-muted-foreground">
+                        To Date
+                    </Label>
+                    <Input
+                        id="filter-date-to"
+                        type="date"
+                        className="w-[160px]"
+                        value={filters.date_to ?? ''}
+                        min={filters.date_from ?? undefined}
+                        onChange={(e) =>
+                            applyFilters({
+                                date_to: e.target.value || null,
+                            })
+                        }
+                    />
+                </div>
+
+                {hasActiveFilters ? (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-9"
+                        onClick={() =>
+                            applyFilters({
+                                vehicle_id: null,
+                                event_type: null,
+                                priority: null,
+                                date_from: null,
+                                date_to: null,
+                            })
+                        }
+                    >
+                        <X className="mr-1 size-4" />
+                        Clear filters
+                    </Button>
+                ) : null}
+            </div>
             
             <Card className="overflow-hidden py-0">
                 <div className="overflow-x-auto">

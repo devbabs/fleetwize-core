@@ -20,6 +20,14 @@ class AlarmController extends Controller
     {
         $company = $this->currentCompany($request);
 
+        $validated = $request->validate([
+            'vehicle_id' => ['nullable', 'integer'],
+            'event_type' => ['nullable', 'string', 'max:100'],
+            'priority' => ['nullable', Rule::in(['all', 'crucial', 'critical', 'warning', 'info'])],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date'],
+        ]);
+
         $vehicles = $company->vehicles()
             ->select('id', 'license_plate')
             ->orderBy('license_plate')
@@ -34,17 +42,102 @@ class AlarmController extends Controller
             ->orderBy('alarm_type')
             ->pluck('alarm_type');
 
+        $criticalTypes = [
+            'geofenceBreach',
+            'deviceOverspeed',
+            'overspeed',
+            'powerCut',
+            'powerOff',
+            'accident',
+            'crash',
+            'highCoolantTemp',
+            'fault',
+            'sos',
+            'tow',
+            'movement',
+            'removing',
+            'tampering',
+            'jamming',
+            'gpsAntennaCut',
+            'alarm',
+            'maintenanceOverdue',
+            'documentExpired',
+        ];
+
+        $warningTypes = [
+            'geofenceExit',
+            'lowBattery',
+            'lowPower',
+            'hardBraking',
+            'hardAcceleration',
+            'hardCornering',
+            'vibration',
+            'maintenance',
+            'maintenanceDueSoon',
+            'documentExpiringSoon',
+            'idle',
+        ];
+
+        // Mutually exclusive: single event_type takes precedence if both query params are present
+        $activeEventType = ! empty($validated['event_type']) ? $validated['event_type'] : null;
+        $activePriority = $activeEventType === null
+            && ! empty($validated['priority'])
+            && $validated['priority'] !== 'all'
+                ? $validated['priority']
+                : null;
+
+        $dateFrom = $validated['date_from'] ?? null;
+        $dateTo = $validated['date_to'] ?? null;
+
         $events = VehicleAlarm::query()
             ->whereIn('vehicle_id', $vehicleIds)
             ->with('vehicle:id,license_plate,make,model')
             ->when(
-                $request->filled('vehicle_id'),
-                fn ($query) => $query->where('vehicle_id', $request->vehicle_id)
+                ! empty($validated['vehicle_id']),
+                fn ($query) => $query->where('vehicle_id', $validated['vehicle_id'])
             )
             ->when(
-                $request->filled('event_type'),
-                fn ($query) => $query->where('alarm_type', $request->event_type)
+                $activeEventType !== null,
+                fn ($query) => $query->where('alarm_type', $activeEventType)
             )
+            ->when(
+                $activePriority === 'critical',
+                fn ($query) => $query->whereIn('alarm_type', $criticalTypes)
+            )
+            ->when(
+                $activePriority === 'warning',
+                fn ($query) => $query->whereIn('alarm_type', $warningTypes)
+            )
+            ->when(
+                $activePriority === 'crucial',
+                fn ($query) => $query->whereIn('alarm_type', array_merge($criticalTypes, $warningTypes))
+            )
+            ->when(
+                $activePriority === 'info',
+                fn ($query) => $query->whereNotIn('alarm_type', array_merge($criticalTypes, $warningTypes))
+            )
+            ->when($dateFrom !== null, function ($query) use ($dateFrom) {
+                $start = Carbon::parse($dateFrom)->startOfDay();
+
+                $query->where(function ($q) use ($start) {
+                    $q->where('gps_time', '>=', $start)
+                        ->orWhere(function ($sub) use ($start) {
+                            $sub->whereNull('gps_time')
+                                ->where('created_at', '>=', $start);
+                        });
+                });
+            })
+            ->when($dateTo !== null, function ($query) use ($dateTo) {
+                $end = Carbon::parse($dateTo)->endOfDay();
+
+                $query->where(function ($q) use ($end) {
+                    $q->where('gps_time', '<=', $end)
+                        ->orWhere(function ($sub) use ($end) {
+                            $sub->whereNull('gps_time')
+                                ->where('created_at', '<=', $end);
+                        });
+                });
+            })
             ->latest('gps_time')
             ->latest('id')
             ->paginate(20)
@@ -54,8 +147,6 @@ class AlarmController extends Controller
                 'vehicle' => $alarm->vehicle?->license_plate ?? '—',
                 'vehicleId' => $alarm->vehicle_id,
                 'eventType' => $alarm->alarm_type,
-                // Keep hardware sub-type only when alarm_type === 'alarm' so geofence
-                // descriptions render in the Details column instead of raw alarm_type
                 'alarm' => $alarm->alarm_type === 'alarm' ? $alarm->alarm_description : null,
                 'severity' => $alarm->severity(),
                 'isBreach' => $alarm->isBreach(),
@@ -71,8 +162,11 @@ class AlarmController extends Controller
             'vehicles' => $vehicles,
             'eventTypes' => $eventTypes,
             'filters' => [
-                'vehicle_id' => $request->vehicle_id,
-                'event_type' => $request->event_type,
+                'vehicle_id' => $validated['vehicle_id'] ?? null,
+                'event_type' => $activeEventType,
+                'priority' => $activePriority,
+                'date_from' => $dateFrom,
+                'date_to' => $dateTo,
             ],
         ]);
     }

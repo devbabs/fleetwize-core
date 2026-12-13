@@ -445,7 +445,31 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
 
     const [editingScheduleId, setEditingScheduleId] = useState<number | null>(null);
 
+    // const [eventTypeFilter, setEventTypeFilter] = useState<string>('all');
+
+    const availableEventTypes = useMemo(() => {
+        const types = new Set<string>();
+        (vehicle.events ?? []).forEach((event) => {
+            if (event.eventType) {
+                types.add(event.eventType);
+            }
+        });
+        return Array.from(types).sort();
+    }, [vehicle.events]);
+
+    // const filteredEvents = useMemo(() => {
+    //     if (eventTypeFilter === 'all') {
+    //         return vehicle.events ?? [];
+    //     }
+    //     return (vehicle.events ?? []).filter(
+    //         (event) => event.eventType === eventTypeFilter
+    //     );
+    // }, [vehicle.events, eventTypeFilter]);
+
+    const [priorityFilter, setPriorityFilter] = useState<string>('all');
     const [eventTypeFilter, setEventTypeFilter] = useState<string>('all');
+    const [alarmDateFrom, setAlarmDateFrom] = useState<string>('');
+    const [alarmDateTo, setAlarmDateTo] = useState<string>('');
 
     const availableEventTypes = useMemo(() => {
         const types = new Set<string>();
@@ -458,13 +482,40 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
     }, [vehicle.events]);
 
     const filteredEvents = useMemo(() => {
-        if (eventTypeFilter === 'all') {
-            return vehicle.events ?? [];
-        }
-        return (vehicle.events ?? []).filter(
-            (event) => event.eventType === eventTypeFilter
-        );
-    }, [vehicle.events, eventTypeFilter]);
+        const fromTime = alarmDateFrom ? new Date(`${alarmDateFrom}T00:00:00`).getTime() : null;
+        const toTime = alarmDateTo ? new Date(`${alarmDateTo}T23:59:59.999`).getTime() : null;
+
+        return (vehicle.events ?? []).filter((event) => {
+            if (eventTypeFilter !== 'all') {
+                if (event.eventType !== eventTypeFilter) {
+                    return false;
+                }
+            } else if (priorityFilter !== 'all') {
+                const severity = resolveEventDefinition(event).severity;
+                if (priorityFilter === 'crucial' && severity === 'info') {
+                    return false;
+                }
+                if (priorityFilter !== 'crucial' && severity !== priorityFilter) {
+                    return false;
+                }
+            }
+
+            if (fromTime !== null || toTime !== null) {
+                if (!event.logTime) {
+                    return false;
+                }
+                const eventTimestamp = new Date(event.logTime).getTime();
+                if (fromTime !== null && eventTimestamp < fromTime) {
+                    return false;
+                }
+                if (toTime !== null && eventTimestamp > toTime) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+    }, [vehicle.events, eventTypeFilter, priorityFilter, alarmDateFrom, alarmDateTo]);
 
     const { can } = usePermission();
 
@@ -1402,35 +1453,118 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
 
             {tab === 'Alarms/Alerts' ? (
                 <div className="space-y-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex items-center gap-3">
-                            <Select
-                                value={eventTypeFilter}
-                                onValueChange={setEventTypeFilter}
-                            >
-                                <SelectTrigger className="w-[240px]">
-                                    <SelectValue placeholder="Filter by event type" />
-                                </SelectTrigger>
-                                <SelectContent className="z-[9999]">
-                                    <SelectItem value="all">All Event Types</SelectItem>
-                                    {availableEventTypes.map((type) => (
-                                        <SelectItem key={type} value={type}>
-                                            {getEventTypeLabel(type)}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+                        <div className="flex flex-wrap items-end gap-3">
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="vehicle-alarm-priority" className="text-xs text-muted-foreground">
+                                    Priority Level
+                                </Label>
+                                <Select
+                                    value={priorityFilter}
+                                    onValueChange={(value) => {
+                                        setPriorityFilter(value);
+                                        if (value !== 'all') {
+                                            setEventTypeFilter('all');
+                                        }
+                                    }}
+                                >
+                                    <SelectTrigger id="vehicle-alarm-priority" className="w-[210px]">
+                                        <SelectValue placeholder="All Priorities" />
+                                    </SelectTrigger>
+                                    <SelectContent className="z-[9999]">
+                                        <SelectItem value="all">All Priorities</SelectItem>
+                                        <SelectItem value="crucial">Crucial (Critical &amp; Warning)</SelectItem>
+                                        <SelectItem value="critical">Critical</SelectItem>
+                                        <SelectItem value="warning">Warning</SelectItem>
+                                        <SelectItem value="info">Info / Routine</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
 
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="vehicle-alarm-type" className="text-xs text-muted-foreground">
+                                    Single Event Type
+                                </Label>
+                                <Select
+                                    value={eventTypeFilter}
+                                    onValueChange={(value) => {
+                                        setEventTypeFilter(value);
+                                        if (value !== 'all') {
+                                            setPriorityFilter('all');
+                                        }
+                                    }}
+                                >
+                                    <SelectTrigger id="vehicle-alarm-type" className="w-[210px]">
+                                        <SelectValue placeholder="All Event Types" />
+                                    </SelectTrigger>
+                                    <SelectContent className="z-[9999]">
+                                        <SelectItem value="all">All Event Types</SelectItem>
+                                        {availableEventTypes.map((type) => (
+                                            <SelectItem key={type} value={type}>
+                                                {getEventTypeLabel(type)}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="vehicle-alarm-from" className="text-xs text-muted-foreground">
+                                    From Date
+                                </Label>
+                                <Input
+                                    id="vehicle-alarm-from"
+                                    type="date"
+                                    className="w-[155px]"
+                                    value={alarmDateFrom}
+                                    max={alarmDateTo || undefined}
+                                    onChange={(e) => setAlarmDateFrom(e.target.value)}
+                                />
+                            </div>
+
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="vehicle-alarm-to" className="text-xs text-muted-foreground">
+                                    To Date
+                                </Label>
+                                <Input
+                                    id="vehicle-alarm-to"
+                                    type="date"
+                                    className="w-[155px]"
+                                    value={alarmDateTo}
+                                    min={alarmDateFrom || undefined}
+                                    onChange={(e) => setAlarmDateTo(e.target.value)}
+                                />
+                            </div>
+
+                            {priorityFilter !== 'all' || eventTypeFilter !== 'all' || alarmDateFrom || alarmDateTo ? (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-9"
+                                    onClick={() => {
+                                        setPriorityFilter('all');
+                                        setEventTypeFilter('all');
+                                        setAlarmDateFrom('');
+                                        setAlarmDateTo('');
+                                    }}
+                                >
+                                    Clear
+                                </Button>
+                            ) : null}
+                        </div>
+
+                        <div className="flex items-center gap-3">
                             <span className="text-xs text-muted-foreground">
                                 Showing {filteredEvents.length} of {vehicle.events.length} recent events
                             </span>
-                        </div>
 
-                        <Button asChild variant="outline" size="sm">
-                            <Link href={`/alarms?vehicle_id=${vehicle.id}`}>
-                                View all in Alarms &amp; Alerts
-                            </Link>
-                        </Button>
+                            <Button asChild variant="outline" size="sm">
+                                <Link href={`/alarms?vehicle_id=${vehicle.id}`}>
+                                    View all in Alarms &amp; Alerts
+                                </Link>
+                            </Button>
+                        </div>
                     </div>
 
                     <Card className="overflow-hidden py-0">
