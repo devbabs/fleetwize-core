@@ -52,6 +52,7 @@ type VehicleFormValues = {
     year: string;
     color: string;
     category: string;
+    engine_type: string;
     status: string;
     mileage: string;
     vin: string;
@@ -67,6 +68,7 @@ const emptyForm: VehicleFormValues = {
     year: '',
     color: '',
     category: 'car',
+    engine_type: 'petrol',
     status: 'active',
     mileage: '0',
     vin: '',
@@ -187,19 +189,71 @@ function VehicleForm({
             <div className="grid grid-cols-2 gap-4">
                 <div className="grid gap-2">
                     <Label htmlFor="make">Make</Label>
-                    <Input id="make" value={data.make} onChange={(e) => setData('make', e.target.value)} />
+                    <Select
+                        value={data.make}
+                        onValueChange={(value) => {
+                            setData('make', value);
+                            setData('model', '');
+                        }}
+                    >
+                        <SelectTrigger id="make" className="w-full">
+                            <SelectValue placeholder="Select make" />
+                        </SelectTrigger>
+                        <SelectContent position="popper" className="z-[9999]">
+                            {Object.keys(VEHICLE_CATALOG).map((make) => (
+                                <SelectItem key={make} value={make}>
+                                    {make}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                    {errors.make ? <p className="text-xs text-destructive">{errors.make}</p> : null}
                 </div>
                 <div className="grid gap-2">
                     <Label htmlFor="model">Model</Label>
-                    <Input id="model" value={data.model} onChange={(e) => setData('model', e.target.value)} />
+                    <Select
+                        value={data.model}
+                        onValueChange={(value) => setData('model', value)}
+                        disabled={!data.make}
+                    >
+                        <SelectTrigger id="model" className="w-full">
+                            <SelectValue placeholder={data.make ? 'Select model' : 'Select make first'} />
+                        </SelectTrigger>
+                        <SelectContent position="popper" className="z-[9999]">
+                            {(VEHICLE_CATALOG[data.make] ?? []).map((model) => (
+                                <SelectItem key={model} value={model}>
+                                    {model}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                    {errors.model ? <p className="text-xs text-destructive">{errors.model}</p> : null}
                 </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-2 gap-4">
                 <div className="grid gap-2">
                     <Label htmlFor="year">Year</Label>
                     <Input id="year" value={data.year} onChange={(e) => setData('year', e.target.value)} />
                 </div>
+                <div className="grid gap-2">
+                    <Label htmlFor="engine_type">Engine type</Label>
+                    <Select value={data.engine_type} onValueChange={(value) => setData('engine_type', value)}>
+                        <SelectTrigger id="engine_type" className="w-full">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent position="popper" className="z-[9999]">
+                            <SelectItem value="petrol">Petrol</SelectItem>
+                            <SelectItem value="diesel">Diesel</SelectItem>
+                            <SelectItem value="ev">EV (Electric)</SelectItem>
+                            <SelectItem value="hybrid">Hybrid</SelectItem>
+                        </SelectContent>
+                    </Select>
+                    {errors.engine_type ? <p className="text-xs text-destructive">{errors.engine_type}</p> : null}
+                </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
                 <div className="grid gap-2">
                     <Label htmlFor="color">Color</Label>
                     <Input id="color" value={data.color} onChange={(e) => setData('color', e.target.value)} />

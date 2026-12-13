@@ -127,12 +127,24 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'mileage', 'is_owned', 'is_active', 'color', 'fuel_type', 'body_type', 'body_subtype', 'msrp',
     'obd_device_id', 'obd_device_imei', 'tracker_phone_number', 'maintenance_limit_km', 'status',
     'transmission_type', 'business_critical', 'warranty_expires_at', 'purchase_year', 'purchase_condition',
-    'traccar_device_id',
+    'traccar_device_id', 'engine_type',
 ])]
 class Vehicle extends Model
 {
     /** @use HasFactory<VehicleFactory> */
     use HasFactory, SoftDeletes;
+
+    public const ENGINE_PETROL = 'petrol';
+    public const ENGINE_DIESEL = 'diesel';
+    public const ENGINE_EV = 'ev';
+    public const ENGINE_HYBRID = 'hybrid';
+
+    public const ENGINE_TYPES = [
+        self::ENGINE_PETROL,
+        self::ENGINE_DIESEL,
+        self::ENGINE_EV,
+        self::ENGINE_HYBRID,
+    ];
 
     protected function casts(): array
     {

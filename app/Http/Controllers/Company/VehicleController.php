@@ -67,6 +67,7 @@ class VehicleController extends Controller
                     'mileage' => $validTrackedKm ?? $creationKm,
                     'baseMileage' => $creationKm,
                     'openFaultsCount' => (int) ($vehicle->open_faults_count ?? 0),
+                    'engineType' => $vehicle->engine_type ?? 'petrol',
                 ];
             });
 
@@ -214,6 +215,7 @@ class VehicleController extends Controller
             'obd_device_imei' => ['nullable', 'string', 'max:50'],
             'tracker_phone_number' => ['nullable', 'string', 'max:50'],
             'traccar_device_id' => ['nullable', 'integer'],
+            'engine_type' => ['nullable', 'string', Rule::in(\App\Models\Vehicle::ENGINE_TYPES)],
         ]);
     }
 
