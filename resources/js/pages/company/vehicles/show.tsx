@@ -447,15 +447,15 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
 
     // const [eventTypeFilter, setEventTypeFilter] = useState<string>('all');
 
-    const availableEventTypes = useMemo(() => {
-        const types = new Set<string>();
-        (vehicle.events ?? []).forEach((event) => {
-            if (event.eventType) {
-                types.add(event.eventType);
-            }
-        });
-        return Array.from(types).sort();
-    }, [vehicle.events]);
+    // const availableEventTypes = useMemo(() => {
+    //     const types = new Set<string>();
+    //     (vehicle.events ?? []).forEach((event) => {
+    //         if (event.eventType) {
+    //             types.add(event.eventType);
+    //         }
+    //     });
+    //     return Array.from(types).sort();
+    // }, [vehicle.events]);
 
     // const filteredEvents = useMemo(() => {
     //     if (eventTypeFilter === 'all') {
