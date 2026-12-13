@@ -77,6 +77,17 @@ const emptyForm: VehicleFormValues = {
     tracker_phone_number: '',
 };
 
+const VEHICLE_CATALOG: Record<string, string[]> = {
+    Toyota: ['Camry', 'Corolla', 'Hilux', 'HiAce', 'RAV4', 'Land Cruiser Prado', 'Sienna'],
+    Honda: ['Accord', 'Civic', 'CR-V', 'Pilot'],
+    Mercedes: ['C-Class', 'E-Class', 'GLE', 'Sprinter', 'Actros'],
+    BMW: ['3 Series', '5 Series', 'X3', 'X5'],
+    Hyundai: ['Elantra', 'Sonata', 'Tucson', 'Santa Fe'],
+    Kia: ['Rio', 'Cerato', 'Sportage', 'Sorento'],
+    Ford: ['Ranger', 'Explorer', 'Transit', 'F-150'],
+    Mitsubishi: ['L200', 'Pajero', 'Fuso Canter'],
+};
+
 function mergeLiveUpdate(vehicle: VehicleRow, update?: VehicleLiveUpdate): VehicleRow {
     if (!update) {
         return vehicle;
