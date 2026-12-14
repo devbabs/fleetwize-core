@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Company;
 
 use App\Http\Controllers\Company\Concerns\ResolvesCompany;
 use App\Http\Controllers\Controller;
+use App\Models\Geofence;
 use App\Models\VehicleRoutePoint;
 use App\Models\VehicleTrip;
 use Illuminate\Http\Request;
@@ -34,6 +35,30 @@ class PlaybackController extends Controller
             ->orderBy('fix_time')
             ->orderBy('traccar_position_id')
             ->get();
+
+        $geofences = Geofence::query()
+            ->where('company_id', $company->id)
+            ->with(['vehicles' => fn ($query) => $query->select('vehicles.id')])
+            ->orderBy('name')
+            ->get()
+            ->filter(fn (Geofence $geofence) => (bool) ($geofence->is_active ?? true))
+            ->map(function (Geofence $geofence) use ($vehicle) {
+                $assignedVehicle = $geofence->vehicles->firstWhere('id', $vehicle->id);
+
+                return [
+                    'id' => $geofence->id,
+                    'name' => $geofence->name,
+                    'shape' => $geofence->shape ?? 'polygon',
+                    'centerLatitude' => $geofence->center_latitude !== null ? (float) $geofence->center_latitude : null,
+                    'centerLongitude' => $geofence->center_longitude !== null ? (float) $geofence->center_longitude : null,
+                    'radiusMeters' => $geofence->radius_meters !== null ? (float) $geofence->radius_meters : null,
+                    'polygon' => $this->normalizeGeofencePolygon($geofence->polygon),
+                    'color' => $geofence->color ?? '#2f6f4f',
+                    'ruleType' => $assignedVehicle?->pivot?->rule_type ?? $geofence->rule_type ?? null,
+                    'isAssignedToVehicle' => $assignedVehicle !== null,
+                ];
+            })
+            ->values();
 
         return Inertia::render(
             'company/vehicles/trips/playback',
@@ -79,7 +104,35 @@ class PlaybackController extends Controller
                     'rssi' => $point->rssi,
                     'sat' => $point->sat,
                 ]),
+
+                'geofences' => $geofences,
             ]
         );
+    }
+
+    /**
+     * @return array<int, array{0: float, 1: float}>|null
+     */
+    protected function normalizeGeofencePolygon(mixed $raw): ?array
+    {
+        if (is_string($raw)) {
+            $raw = json_decode($raw, true);
+        }
+
+        if (! is_array($raw) || count($raw) < 3) {
+            return null;
+        }
+
+        $points = [];
+
+        foreach ($raw as $point) {
+            if (is_array($point) && isset($point[0], $point[1])) {
+                $points[] = [(float) $point[0], (float) $point[1]];
+            } elseif (is_array($point) && isset($point['lat'], $point['lng'])) {
+                $points[] = [(float) $point['lat'], (float) $point['lng']];
+            }
+        }
+
+        return count($points) >= 3 ? $points : null;
     }
 }

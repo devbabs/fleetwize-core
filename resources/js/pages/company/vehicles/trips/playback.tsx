@@ -17,6 +17,30 @@ import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 
+import {                                                                               
+    Circle,
+    MapContainer,
+    Marker,
+    Polygon,
+    Polyline,
+    Popup,
+    TileLayer,
+    useMap,
+} from 'react-leaflet';
+
+type GeofenceOverlay = {
+    id: number;
+    name: string;
+    shape: 'circle' | 'polygon';
+    centerLatitude: number | null;
+    centerLongitude: number | null;
+    radiusMeters: number | null;
+    polygon: [number, number][] | null;
+    color: string | null;
+    ruleType?: string | null;
+    isAssignedToVehicle?: boolean;
+};
+
 interface RoutePoint {
     id: number;
     lat: number;
@@ -109,6 +133,7 @@ export default function Playback({
     const [index, setIndex] = useState(0);
     const [playing, setPlaying] = useState(false);
     const [speed, setSpeed] = useState(1);
+    const [showGeofences, setShowGeofences] = useState(true);
 
     const positions = useMemo(
         () =>
@@ -270,6 +295,18 @@ export default function Playback({
                         }
                         className="flex-1"
                     />
+
+                    {geofences.length > 0 ? (
+                        <label className="flex cursor-pointer items-center gap-2 rounded border px-3 py-2 text-sm select-none">
+                            <input
+                                type="checkbox"
+                                checked={showGeofences}
+                                onChange={(e) => setShowGeofences(e.target.checked)}
+                                className="rounded border-border"
+                            />
+                            <span>Geofences ({geofences.length})</span>
+                        </label>
+                    ) : null}
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-4">
@@ -341,6 +378,80 @@ export default function Playback({
                         <TileLayer
                             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                         />
+
+                        {showGeofences &&
+                            geofences.map((geofence) => {
+                                const zoneColor = geofence.color ?? '#2f6f4f';
+                                const pathOptions = {
+                                    color: zoneColor,
+                                    weight: geofence.isAssignedToVehicle ? 2.5 : 1.5,
+                                    fillColor: zoneColor,
+                                    fillOpacity: geofence.isAssignedToVehicle ? 0.18 : 0.08,
+                                    dashArray: geofence.isAssignedToVehicle ? undefined : '6 6',
+                                };
+
+                                if (
+                                    geofence.shape === 'circle' &&
+                                    geofence.centerLatitude !== null &&
+                                    geofence.centerLongitude !== null
+                                ) {
+                                    return (
+                                        <Circle
+                                            key={`gf-${geofence.id}`}
+                                            center={[
+                                                geofence.centerLatitude,
+                                                geofence.centerLongitude,
+                                            ]}
+                                            radius={geofence.radiusMeters ?? 0}
+                                            pathOptions={pathOptions}
+                                        >
+                                            <Popup>
+                                                <div className="space-y-0.5 text-xs">
+                                                    <p className="font-semibold">{geofence.name}</p>
+                                                    {geofence.ruleType ? (
+                                                        <p className="capitalize text-muted-foreground">
+                                                            Rule: {geofence.ruleType}
+                                                        </p>
+                                                    ) : null}
+                                                    <p className="text-muted-foreground">
+                                                        {geofence.isAssignedToVehicle
+                                                            ? 'Assigned to this vehicle'
+                                                            : 'Company geofence'}
+                                                    </p>
+                                                </div>
+                                            </Popup>
+                                        </Circle>
+                                    );
+                                }
+
+                                if (geofence.polygon && geofence.polygon.length >= 3) {
+                                    return (
+                                        <Polygon
+                                            key={`gf-${geofence.id}`}
+                                            positions={geofence.polygon}
+                                            pathOptions={pathOptions}
+                                        >
+                                            <Popup>
+                                                <div className="space-y-0.5 text-xs">
+                                                    <p className="font-semibold">{geofence.name}</p>
+                                                    {geofence.ruleType ? (
+                                                        <p className="capitalize text-muted-foreground">
+                                                            Rule: {geofence.ruleType}
+                                                        </p>
+                                                    ) : null}
+                                                    <p className="text-muted-foreground">
+                                                        {geofence.isAssignedToVehicle
+                                                            ? 'Assigned to this vehicle'
+                                                            : 'Company geofence'}
+                                                    </p>
+                                                </div>
+                                            </Popup>
+                                        </Polygon>
+                                    );
+                                }
+
+                                return null;
+                            })}
 
                         <FitBounds
                             positions={positions}
