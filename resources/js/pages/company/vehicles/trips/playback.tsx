@@ -56,6 +56,22 @@ interface Props {
     };
 
     routePoints: RoutePoint[];
+    geofences?: GeofenceOverlay[];
+}
+
+interface Props {
+    vehicle: {
+        id: number;
+        name: string;
+    };
+
+    trip: {
+        id: number;
+        startTime: string;
+        endTime: string;
+    };
+
+    routePoints: RoutePoint[];
 }
 
 const startIcon = new L.Icon({
@@ -120,6 +136,7 @@ export default function Playback({
     vehicle,
     trip,
     routePoints,
+    geofences = [],
 }: Props) {
     const [index, setIndex] = useState(0);
     const [playing, setPlaying] = useState(false);
