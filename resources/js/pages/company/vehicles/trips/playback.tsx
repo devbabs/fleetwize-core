@@ -7,6 +7,8 @@ import {
     Marker,
     Popup,
     useMap,
+    Circle,
+    Polygon,
 } from 'react-leaflet';
 import L from 'leaflet';
 
@@ -16,17 +18,6 @@ import 'leaflet/dist/leaflet.css';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
-
-import {                                                                               
-    Circle,
-    MapContainer,
-    Marker,
-    Polygon,
-    Polyline,
-    Popup,
-    TileLayer,
-    useMap,
-} from 'react-leaflet';
 
 type GeofenceOverlay = {
     id: number;
