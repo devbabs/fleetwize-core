@@ -278,6 +278,7 @@ function VehicleForm({
                         <SelectContent position="popper" className="z-[9999]">
                             <SelectItem value="active">Active</SelectItem>
                             <SelectItem value="maintenance">Maintenance</SelectItem>
+                            <SelectItem value="retired">Retired</SelectItem>
                         </SelectContent>
                     </Select>
                 </div>
@@ -499,13 +500,20 @@ return;
                                     </td>
                                     <td className="px-6 py-3 text-muted-foreground capitalize">{vehicle.category}</td>
                                     <td className="px-6 py-3">
-                                        <VehicleStatusBadge
-                                            status={resolveVehicleStatus({
-                                                reportedAt: vehicle.reportedAt,
-                                                speed: vehicle.speed,
-                                                fallbackStatus: vehicle.status,
-                                            })}
-                                        />
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <VehicleActivityBadge
+                                                status={resolveVehicleActivityStatus({
+                                                    reportedAt: vehicle.reportedAt,
+                                                    speed: vehicle.speed,
+                                                    ignitionOn: vehicle.ignitionOn,
+                                                    isOnline: vehicle.isOnline,
+                                                    fallbackStatus: vehicle.activityStatus ?? vehicle.status,
+                                                })}
+                                            />
+                                            {vehicle.lifecycleStatus && vehicle.lifecycleStatus !== 'active' ? (
+                                                <VehicleLifecycleBadge status={vehicle.lifecycleStatus} />
+                                            ) : null}
+                                        </div>
                                     </td>
                                     <td className="px-6 py-3 text-muted-foreground">
                                         {vehicle.fuelLevel !== null ? `${Math.round(vehicle.fuelLevel)}L` : '—'}

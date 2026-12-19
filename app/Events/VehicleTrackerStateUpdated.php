@@ -88,7 +88,9 @@ class VehicleTrackerStateUpdated implements ShouldBroadcastNow
             'hardDecelerationCount' => $this->trackerState->hard_deceleration_count,
             'dtcCount' => $this->trackerState->dtc_count,
             'dtcCodes' => $this->trackerState->dtc_codes,
-            'status' => $this->trackerState->status(),
+            'status' => $this->trackerState->activityStatus(),
+            'trackerStatus' => $this->trackerState->trackerStatus(),
+            'activityStatus' => $this->trackerState->activityStatus(),
         ];
     }
 }

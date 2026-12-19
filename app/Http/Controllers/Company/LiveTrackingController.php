@@ -25,39 +25,47 @@ class LiveTrackingController extends Controller
      * matches the mobile app's existing polling pattern (no websockets yet).
      */
     public function positions(Request $request): JsonResponse
-    {
-        $company = $this->currentCompany($request);
+        {
+            $company = $this->currentCompany($request);
 
-        $vehicles = $company->vehicles()
-            ->with('trackerState')
-            ->get()
-            ->map(fn ($vehicle) => [
-                'id' => $vehicle->id,
-                'name' => $vehicle->name,
-                'licensePlate' => $vehicle->license_plate,
-                'category' => $vehicle->category,
-                'isOnline' => $vehicle->trackerState?->isOnline() ?? false,
-                'latitude' => $vehicle->trackerState?->latitude,
-                'longitude' => $vehicle->trackerState?->longitude,
-                'speed' => $vehicle->trackerState?->speed,
-                'heading' => $vehicle->trackerState?->heading,
-                'ignitionOn' => $vehicle->trackerState?->ignition_on,
-                'fuelLevel' => $vehicle->trackerState?->fuel_level,
-                'reportedAt' => $vehicle->trackerState?->reported_at?->toIso8601String(),
-                'engineRpm' => $vehicle->trackerState?->engine_rpm,
-                'engineLoad' => $vehicle->trackerState?->engine_load,
-                'obdSpeed' => $vehicle->trackerState?->obd_speed,
-                'isMoving' => $vehicle->trackerState?->is_moving,
-                'batteryLevel' => $vehicle->trackerState?->battery_level,
-                'satelliteCount' => $vehicle->trackerState?->satellite_count,
-                'signalStrength' => $vehicle->trackerState?->signal_strength,
-                'engineHours' => $vehicle->trackerState?->engine_hours,
-                'isBlocked' => $vehicle->trackerState?->is_blocked,
-                'isCharging' => $vehicle->trackerState?->is_charging,
-            ])
-            ->filter(fn (array $vehicle) => $vehicle['latitude'] !== null && $vehicle['longitude'] !== null)
-            ->values();
+            $vehicles = $company->vehicles()
+                ->with('trackerState')
+                ->get()
+                ->map(function ($vehicle) {
+                    $state = $vehicle->trackerState;
 
-        return response()->json(['vehicles' => $vehicles]);
+                    return [
+                        'id' => $vehicle->id,
+                        'name' => $vehicle->name,
+                        'licensePlate' => $vehicle->license_plate,
+                        'category' => $vehicle->category,
+                        'lifecycleStatus' => $vehicle->status ?? \App\Models\Vehicle::STATUS_ACTIVE,
+                        'isOnline' => $state?->isOnline() ?? false,
+                        'trackerStatus' => $state?->trackerStatus() ?? 'offline',
+                        'activityStatus' => $state?->activityStatus() ?? 'offline',
+                        'status' => $state?->activityStatus() ?? 'offline',
+                        'latitude' => $state?->latitude !== null ? (float) $state->latitude : null,
+                        'longitude' => $state?->longitude !== null ? (float) $state->longitude : null,
+                        'speed' => $state?->speed !== null ? (float) $state->speed : null,
+                        'heading' => $state?->heading !== null ? (float) $state->heading : null,
+                        'ignitionOn' => $state?->ignition_on,
+                        'fuelLevel' => $state?->fuel_level,
+                        'reportedAt' => $state?->reported_at?->toIso8601String(),
+                        'engineRpm' => $state?->engine_rpm,
+                        'engineLoad' => $state?->engine_load,
+                        'obdSpeed' => $state?->obd_speed,
+                        'isMoving' => $state?->is_moving,
+                        'batteryLevel' => $state?->battery_level,
+                        'satelliteCount' => $state?->satellite_count,
+                        'signalStrength' => $state?->signal_strength,
+                        'engineHours' => $state?->engine_hours,
+                        'isBlocked' => $state?->is_blocked,
+                        'isCharging' => $state?->is_charging,
+                    ];
+                })
+                ->filter(fn (array $vehicle) => $vehicle['latitude'] !== null && $vehicle['longitude'] !== null)
+                ->values();
+
+            return response()->json(['vehicles' => $vehicles]);
+        }
     }
-}

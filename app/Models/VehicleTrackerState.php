@@ -63,6 +63,16 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 ])]
 class VehicleTrackerState extends Model
 {
+    public const ONLINE_THRESHOLD_MINUTES = 15;
+
+    public const TRACKER_ONLINE = 'online';
+    public const TRACKER_OFFLINE = 'offline';
+
+    public const ACTIVITY_MOVING = 'moving';
+    public const ACTIVITY_IDLING = 'idling';
+    public const ACTIVITY_PARKED = 'parked';
+    public const ACTIVITY_OFFLINE = 'offline';
+
     protected function casts(): array
     {
         return [
@@ -117,26 +127,52 @@ class VehicleTrackerState extends Model
 
     public function isOnline(): bool
     {
-        return $this->reported_at?->gt(now()->subMinutes(5)) ?? false;
+        return $this->reported_at?->gt(now()->subMinutes(self::ONLINE_THRESHOLD_MINUTES)) ?? false;
     }
 
+    public function trackerStatus(): string
+    {
+        return $this->isOnline() ? self::TRACKER_ONLINE : self::TRACKER_OFFLINE;
+    }
+
+    /**
+     * Strict engine idling check: tracker online, ignition explicitly ON, and stationary.
+     */
+    public function isIdling(): bool
+    {
+        if (! $this->isOnline()) {
+            return false;
+        }
+
+        if ($this->ignition_on !== true) {
+            return false;
+        }
+
+        return (float) ($this->speed ?? 0) <= 5.0;
+    }
+
+    public function activityStatus(): string
+    {
+        if (! $this->isOnline()) {
+            return self::ACTIVITY_OFFLINE;
+        }
+
+        if ($this->speed !== null && (float) $this->speed > 5.0) {
+            return self::ACTIVITY_MOVING;
+        }
+
+        if ($this->ignition_on === true) {
+            return self::ACTIVITY_IDLING;
+        }
+
+        return self::ACTIVITY_PARKED;
+    }
+
+    /**
+     * Backwards-compatible alias returning the canonical vehicle activity status.
+     */
     public function status(): string
     {
-        if (
-            !$this->reported_at ||
-            $this->reported_at->lt(now()->subHour())
-        ) {
-            return 'offline';
-        }
-
-        if ($this->reported_at->lt(now()->subMinutes(5))) {
-            return 'idle';
-        }
-
-        if ($this->speed !== null && $this->speed > 5) {
-            return 'moving';
-        }
-
-        return 'online_idle';
+        return $this->activityStatus();
     }
 }

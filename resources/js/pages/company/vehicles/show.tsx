@@ -23,8 +23,11 @@ import {
 } from '@/lib/alarm-definition';
 import {usePermission} from '@/hooks/use-permission';
 import {
-    resolveVehicleStatus,
-    VehicleStatusBadge,
+    resolveTrackerConnectivity,
+    resolveVehicleActivityStatus,
+    TrackerConnectivityBadge,
+    VehicleActivityBadge,
+    VehicleLifecycleBadge,
 } from '@/components/company/vehicle-status-badge';
 
 type Trip = {
@@ -791,13 +794,44 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                         {vehicle.color ? ` · ${vehicle.color}` : ''}
                     </p>
                 </div>
-                <VehicleStatusBadge
-                    status={resolveVehicleStatus({
-                        reportedAt: vehicle.liveState?.reportedAt,
-                        speed: vehicle.liveState?.speed,
-                        fallbackStatus: vehicle.liveState?.status,
-                    })}
-                />
+                {/* Header Section */}
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                        <Button asChild variant="outline" size="icon">
+                            <Link href="/vehicles">
+                                <ArrowLeft className="size-4" />
+                            </Link>
+                        </Button>
+                        <div>
+                            <h1 className="text-xl font-semibold text-foreground">
+                                {vehicle.licensePlate ?? vehicle.name ?? `Vehicle #${vehicle.id}`}
+                            </h1>
+                            <p className="text-sm text-muted-foreground">
+                                {[vehicle.make, vehicle.model, vehicle.year].filter(Boolean).join(' ') || 'Fleet vehicle'}
+                            </p>
+                        </div>
+                    </div>
+
+                    {/* <-- GOES HERE: Replaces your old single <VehicleStatusBadge /> --> */}
+                    <div className="flex flex-wrap items-center gap-2">
+                        <VehicleActivityBadge
+                            status={resolveVehicleActivityStatus({
+                                reportedAt: vehicle.liveState?.reportedAt,
+                                speed: vehicle.liveState?.speed,
+                                ignitionOn: vehicle.liveState?.ignitionOn,
+                                isOnline: vehicle.isOnline,
+                                fallbackStatus: vehicle.liveState?.activityStatus,
+                            })}
+                        />
+                        <TrackerConnectivityBadge
+                            status={resolveTrackerConnectivity({
+                                reportedAt: vehicle.liveState?.reportedAt,
+                                isOnline: vehicle.isOnline,
+                            })}
+                        />
+                        <VehicleLifecycleBadge status={vehicle.lifecycleStatus ?? vehicle.status} />
+                    </div>
+                </div>
             </div>
 
             <div className="flex gap-1 border-b border-border">
