@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property int $id
@@ -40,6 +41,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
     'alert_on_enter',
     'alert_on_exit',
     'alarm_on_breach',
+    'notify_email',
+    'notification_emails',
     'is_active',
 ])]
 class Geofence extends Model
@@ -60,6 +63,8 @@ class Geofence extends Model
             'alert_on_enter' => 'boolean',
             'alert_on_exit' => 'boolean',
             'alarm_on_breach' => 'boolean',
+            'notify_email' => 'boolean',
+            'notification_emails' => 'array',
             'is_active' => 'boolean',
         ];
     }

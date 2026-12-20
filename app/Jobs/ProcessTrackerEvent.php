@@ -89,6 +89,11 @@ class ProcessTrackerEvent implements ShouldQueue
             } catch (Throwable $e) {
                 Log::warning('Failed to write geofence breach audit log.', ['error' => $e->getMessage()]);
             }
+
+            // Dispatch breach email only when enabled on this geofence
+            if ($alarm->geofence?->notify_email) {
+                SendGeofenceBreachEmail::dispatch($alarm->id);
+            }
         }
 
         try {

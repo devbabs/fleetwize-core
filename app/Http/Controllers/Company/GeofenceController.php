@@ -54,6 +54,8 @@ class GeofenceController extends Controller
                     'label' => $this->vehicleLabel($vehicle),
                     'ruleType' => $vehicle->pivot->rule_type,
                 ]),
+                'notifyEmail' => (bool) $geofence->notify_email,
+                'notificationEmails' => $geofence->notification_emails ?? [],
             ]);
 
         $vehicleIds = $company->vehicles()->pluck('id');
@@ -118,7 +120,10 @@ class GeofenceController extends Controller
             description: "Created geofence {$geofence->name} ({$geofence->rule_type}).",
             subject: $geofence,
             metadata: [
+                // <-- REPLACES your existing metadata array here:
                 'rule_type' => $geofence->rule_type,
+                'notify_email' => (bool) $geofence->notify_email,
+                'notification_emails' => $geofence->notification_emails ?? [],
                 'vehicle_ids' => $validated['vehicle_ids'] ?? [],
                 'vehicle_rules' => $validated['vehicle_rules'] ?? [],
             ],
@@ -230,6 +235,9 @@ class GeofenceController extends Controller
             'vehicle_ids.*' => ['integer', Rule::exists('vehicles', 'id')->where('company_id', $companyId)],
             'vehicle_rules' => ['nullable', 'array'],
             'vehicle_rules.*' => ['nullable', Rule::in(['', Geofence::RULE_AUTHORIZED, Geofence::RULE_RESTRICTED, Geofence::RULE_MONITOR])],
+            'notify_email' => ['sometimes', 'boolean'],
+            'notification_emails' => ['nullable', 'array', 'max:20'],
+            'notification_emails.*' => ['email:rfc', 'max:255'],
         ]);
     }
 
@@ -247,6 +255,21 @@ class GeofenceController extends Controller
         $geofence->alert_on_enter = array_key_exists('alert_on_enter', $validated) ? (bool) $validated['alert_on_enter'] : ($geofence->alert_on_enter ?? true);
         $geofence->alert_on_exit = array_key_exists('alert_on_exit', $validated) ? (bool) $validated['alert_on_exit'] : ($geofence->alert_on_exit ?? true);
         $geofence->alarm_on_breach = array_key_exists('alarm_on_breach', $validated) ? (bool) $validated['alarm_on_breach'] : ($geofence->alarm_on_breach ?? true);
+        $geofence->is_active = array_key_exists('is_active', $validated) ? (bool) $validated['is_active'] : ($geofence->is_active ?? true);
+        $geofence->alarm_on_breach = array_key_exists('alarm_on_breach', $validated) ? (bool) $validated['alarm_on_breach'] : ($geofence->alarm_on_breach ?? true);
+        $geofence->notify_email = array_key_exists('notify_email', $validated) ? (bool) $validated['notify_email'] : ($geofence->notify_email ?? false);
+
+        if (array_key_exists('notification_emails', $validated)) {
+            $cleanedEmails = collect($validated['notification_emails'] ?? [])
+                ->map(fn ($email) => strtolower(trim((string) $email)))
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            $geofence->notification_emails = $cleanedEmails !== [] ? $cleanedEmails : null;
+        }
+
         $geofence->is_active = array_key_exists('is_active', $validated) ? (bool) $validated['is_active'] : ($geofence->is_active ?? true);
     }
 

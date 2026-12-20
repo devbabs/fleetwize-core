@@ -54,6 +54,8 @@ type GeofenceRow = {
     vehicleIds: number[];
     vehicleRules: Record<string, string>;
     vehicles: AssignedVehicle[];
+    notifyEmail: boolean;
+    notificationEmails: string[];
 };
 
 type GeofenceEventRow = {
@@ -246,6 +248,84 @@ function RuleSettingsFields({
     );
 }
 
+function parseNotificationEmails(raw: string): string[] {
+    return Array.from(
+        new Set(
+            raw
+                .split(/[\s,;]+/)
+                .map((email) => email.trim().toLowerCase())
+                .filter(Boolean),
+        ),
+    );
+}
+
+function GeofenceEmailSettings({
+    enabled,
+    emailsInput,
+    onToggle,
+    onEmailsChange,
+    errors,
+    idPrefix,
+}: {
+    enabled: boolean;
+    emailsInput: string;
+    onToggle: (next: boolean) => void;
+    onEmailsChange: (value: string) => void;
+    errors: Record<string, string | undefined>;
+    idPrefix: string;
+}) {
+    const emailError = Object.entries(errors).find(([key]) =>
+        key.startsWith('notification_emails'),
+    )?.[1];
+
+    return (
+        <div className="space-y-3 rounded-lg border border-border p-3">
+            <label
+                htmlFor={`${idPrefix}_notify_email`}
+                className="flex cursor-pointer items-start gap-3 select-none"
+            >
+                <Checkbox
+                    id={`${idPrefix}_notify_email`}
+                    checked={enabled}
+                    onCheckedChange={(checked) => onToggle(checked === true)}
+                    className="mt-0.5"
+                />
+                <div className="space-y-0.5">
+                    <span className="text-sm font-medium text-foreground">
+                        Email notification on breach
+                    </span>
+                    <p className="text-xs text-muted-foreground">
+                        Send an email alert when an assigned vehicle breaches this zone.
+                    </p>
+                </div>
+            </label>
+
+            {enabled ? (
+                <div className="grid gap-1.5 pl-7">
+                    <Label
+                        htmlFor={`${idPrefix}_notification_emails`}
+                        className="text-xs text-muted-foreground"
+                    >
+                        Recipient emails (optional, comma-separated)
+                    </Label>
+                    <Input
+                        id={`${idPrefix}_notification_emails`}
+                        value={emailsInput}
+                        onChange={(e) => onEmailsChange(e.target.value)}
+                        placeholder="ops@company.com, security@company.com"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                        Leave blank to notify Company Admins &amp; Fleet Managers.
+                    </p>
+                    {emailError ? (
+                        <p className="text-xs text-destructive">{emailError}</p>
+                    ) : null}
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
 function VehicleChecklist({
     vehicleOptions,
     selected,
@@ -301,22 +381,26 @@ function CreateGeofenceDialog({
     vehicleOptions: VehicleOption[];
     onOpenChange: (open: boolean) => void;
 }) {
-    const { data, setData, post, processing, errors, reset } = useForm({
+    const { data, setData, post, processing, errors, reset, transform } = useForm({
         name: '',
         shape: 'circle' as 'circle' | 'polygon',
         color: PRESET_COLORS[0],
-        rule_type: 'authorized' as RuleType,
-        alert_on_enter: true,
-        alert_on_exit: true,
-        alarm_on_breach: true,
-        is_active: true,
         center_latitude: null as number | null,
         center_longitude: null as number | null,
         radius_meters: null as number | null,
         polygon: null as [number, number][] | null,
+        rule_type: 'authorized' as 'authorized' | 'restricted' | 'monitor',
+        alert_on_enter: true,
+        alert_on_exit: true,
+        alarm_on_breach: true,
+        notify_email: false,                   // <-- ADD
+        notification_emails: [] as string[],   // <-- ADD
+        is_active: true,
         vehicle_ids: [] as number[],
         vehicle_rules: {} as Record<string, string>,
     });
+
+    const [emailsInput, setEmailsInput] = useState(''); // <-- ADD right below useForm
 
     useEffect(() => {
         if (shape) {
@@ -338,9 +422,14 @@ function CreateGeofenceDialog({
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
+        transform((formData) => ({
+            ...formData,
+            notification_emails: formData.notify_email ? parseNotificationEmails(emailsInput) : [],
+        }));
         post('/geofences', {
             onSuccess: () => {
                 reset();
+                setEmailsInput('');
                 onOpenChange(false);
             },
         });
@@ -366,6 +455,15 @@ function CreateGeofenceDialog({
                         alarmOnBreach={data.alarm_on_breach}
                         isActive={data.is_active}
                         onChange={(patch) => setData((prev) => ({ ...prev, ...patch }))}
+                    />
+
+                    <GeofenceEmailSettings
+                        idPrefix="create_geofence"
+                        enabled={data.notify_email}
+                        emailsInput={emailsInput}
+                        onToggle={(checked) => setData('notify_email', checked)}
+                        onEmailsChange={setEmailsInput}
+                        errors={errors}
                     />
 
                     <div className="grid gap-2">
@@ -408,22 +506,28 @@ function EditGeofenceDialog({
     vehicleOptions: VehicleOption[];
     onOpenChange: (open: boolean) => void;
 }) {
-    const { data, setData, patch, processing, errors, reset, setDefaults } = useForm({
+    const { data, setData, patch, processing, errors, reset, setDefaults, transform } = useForm({
         name: geofence?.name ?? '',
         shape: geofence?.shape ?? ('circle' as 'circle' | 'polygon'),
         color: geofence?.color ?? PRESET_COLORS[0],
-        rule_type: geofence?.ruleType ?? ('authorized' as RuleType),
-        alert_on_enter: geofence?.alertOnEnter ?? true,
-        alert_on_exit: geofence?.alertOnExit ?? true,
-        alarm_on_breach: geofence?.alarmOnBreach ?? true,
-        is_active: geofence?.isActive ?? true,
         center_latitude: geofence?.centerLatitude ?? null,
         center_longitude: geofence?.centerLongitude ?? null,
         radius_meters: geofence?.radiusMeters ?? null,
         polygon: geofence?.polygon ?? null,
+        rule_type: geofence?.ruleType ?? 'authorized',
+        alert_on_enter: geofence?.alertOnEnter ?? true,
+        alert_on_exit: geofence?.alertOnExit ?? true,
+        alarm_on_breach: geofence?.alarmOnBreach ?? true,
+        notify_email: geofence?.notifyEmail ?? false,                               // <-- ADD
+        notification_emails: geofence?.notificationEmails ?? ([] as string[]),       // <-- ADD
+        is_active: geofence?.isActive ?? true,
         vehicle_ids: geofence?.vehicleIds ?? ([] as number[]),
         vehicle_rules: geofence?.vehicleRules ?? ({} as Record<string, string>),
     });
+
+    const [emailsInput, setEmailsInput] = useState(
+        (geofence?.notificationEmails ?? []).join(', '),
+    ); // <-- ADD right below useForm
 
     useEffect(() => {
         if (geofence) {
@@ -435,6 +539,8 @@ function EditGeofenceDialog({
                 alert_on_enter: geofence.alertOnEnter,
                 alert_on_exit: geofence.alertOnExit,
                 alarm_on_breach: geofence.alarmOnBreach,
+                notify_email: Boolean(geofence.notifyEmail),
+                notification_emails: geofence.notificationEmails ?? [],
                 is_active: geofence.isActive,
                 center_latitude: geofence.centerLatitude,
                 center_longitude: geofence.centerLongitude,
@@ -445,9 +551,10 @@ function EditGeofenceDialog({
             };
             setDefaults(values);
             setData(values);
+            setEmailsInput((geofence.notificationEmails ?? []).join(', '));
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [geofence?.id]);
+    }, [geofence]);
 
     const toggleVehicle = (id: number) => {
         setData('vehicle_ids', data.vehicle_ids.includes(id) ? data.vehicle_ids.filter((v) => v !== id) : [...data.vehicle_ids, id]);
@@ -457,9 +564,14 @@ function EditGeofenceDialog({
         e.preventDefault();
         if (!geofence) return;
 
+        transform((formData) => ({
+            ...formData,
+            notification_emails: formData.notify_email ? parseNotificationEmails(emailsInput) : [],
+        }));
         patch(`/geofences/${geofence.id}`, {
             onSuccess: () => {
                 reset();
+                setEmailsInput('');
                 onOpenChange(false);
             },
         });
@@ -485,6 +597,15 @@ function EditGeofenceDialog({
                         alarmOnBreach={data.alarm_on_breach}
                         isActive={data.is_active}
                         onChange={(patch) => setData((prev) => ({ ...prev, ...patch }))}
+                    />
+
+                    <GeofenceEmailSettings
+                        idPrefix="edit_geofence"
+                        enabled={data.notify_email}
+                        emailsInput={emailsInput}
+                        onToggle={(checked) => setData('notify_email', checked)}
+                        onEmailsChange={setEmailsInput}
+                        errors={errors}
                     />
 
                     <div className="grid gap-2">
@@ -774,6 +895,7 @@ export default function GeofencingIndex({
                                                     .join(' • ') || 'Muted'}
                                             </div>
                                         </td>
+                                        {/* 3rd <td>: Vehicles */}
                                         <td className="px-5 py-3 text-muted-foreground">
                                             {geofence.vehicles.length === 0
                                                 ? '—'
@@ -781,6 +903,8 @@ export default function GeofencingIndex({
                                                       .map((v) => (v.ruleType ? `${v.label} (${v.ruleType})` : v.label))
                                                       .join(', ')}
                                         </td>
+
+                                        {/* <-- REPLACE THIS 4th <td> (Status) --> */}
                                         <td className="px-5 py-3">
                                             <div className="flex flex-wrap gap-1.5">
                                                 {geofence.synced ? (
@@ -789,8 +913,15 @@ export default function GeofencingIndex({
                                                     <Badge variant="outline">Pending</Badge>
                                                 )}
                                                 {!geofence.isActive ? <Badge variant="secondary">Paused</Badge> : null}
+                                                {geofence.notifyEmail ? (
+                                                    <Badge variant="outline" className="border-sky-500/30 text-sky-700 dark:text-sky-400">
+                                                        Email On
+                                                    </Badge>
+                                                ) : null}
                                             </div>
                                         </td>
+
+                                        {/* 5th <td>: Edit / Delete actions */}
                                         <td className="px-5 py-3 text-right">
                                             <div className="flex justify-end gap-2">
                                                 {can('geofences.update') ? (
