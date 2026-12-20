@@ -13,6 +13,7 @@ use App\Services\Tracking\TraccarPayloadNormalizer;
 use Carbon\Carbon;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Throwable;
@@ -89,7 +90,19 @@ class SendDocumentExpiryReminder implements ShouldQueue
 
         // 1. Resolve Admin / Fleet Manager recipients via company_users (where `role` lives)
         $managers = $vehicle->company?->companyUsers()
-            ->whereIn('role', ['admin', 'company_admin', 'fleet-manager', 'fleet_manager'])
+            ->where(function ($query) {
+                $query->whereIn('role', ['admin', 'company_admin', 'fleet-manager', 'fleet_manager'])
+                    ->orWhereHas('assignedRole', function ($roleQuery) {
+                        $roleQuery->where('is_system', true)
+                            ->orWhereIn('slug', [
+                                'admin',
+                                'company-admin',
+                                'company_admin',
+                                'fleet-manager',
+                                'fleet_manager',
+                            ]);
+                    });
+            })
             ->with('user')
             ->get()
             ->pluck('user')
@@ -102,12 +115,23 @@ class SendDocumentExpiryReminder implements ShouldQueue
         $recipients = $managers->when($driver, fn ($c) => $c->push($driver))->unique('id');
 
         // 3. Send Email to all recipients with an email address
+        // 3. Send Email to all recipients with an email address
+        $alertKey = "doc:{$doc->id}:{$this->milestone}:" . Carbon::parse($doc->expires_at)->toDateString();
+
         foreach ($recipients as $user) {
-            if (! empty($user->email)) {
-                Mail::to($user->email)->send(
-                    new DocumentExpiryReminderMail($doc, $this->daysRemaining, $this->milestone)
-                );
+            if (empty($user->email)) {
+                continue;
             }
+
+            $emailKey = "alert-email-sent:{$alertKey}:" . sha1(strtolower(trim($user->email)));
+            if (Cache::has($emailKey)) {
+                continue;
+            }
+
+            Mail::to($user->email)->send(
+                new DocumentExpiryReminderMail($doc, $this->daysRemaining, $this->milestone)
+            );
+            Cache::put($emailKey, true, now()->addDay());
         }
 
         // 4. Send SMS on 14_days, 7_days, 3_days, and expired (comma-separated in one call)

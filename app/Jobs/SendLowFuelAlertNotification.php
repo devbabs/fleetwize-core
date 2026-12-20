@@ -7,6 +7,7 @@ use App\Models\VehicleAlarm;
 use App\Services\KudiSmsService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 
 class SendLowFuelAlertNotification implements ShouldQueue
@@ -44,7 +45,19 @@ class SendLowFuelAlertNotification implements ShouldQueue
 
         // 1. Resolve Admin / Fleet Manager recipients via company_users
         $managers = $vehicle->company?->companyUsers()
-            ->whereIn('role', ['admin', 'company_admin', 'fleet-manager', 'fleet_manager'])
+            ->where(function ($query) {
+                $query->whereIn('role', ['admin', 'company_admin', 'fleet-manager', 'fleet_manager'])
+                    ->orWhereHas('assignedRole', function ($roleQuery) {
+                        $roleQuery->where('is_system', true)
+                            ->orWhereIn('slug', [
+                                'admin',
+                                'company-admin',
+                                'company_admin',
+                                'fleet-manager',
+                                'fleet_manager',
+                            ]);
+                    });
+            })
             ->with('user')
             ->get()
             ->pluck('user')
@@ -55,12 +68,22 @@ class SendLowFuelAlertNotification implements ShouldQueue
         $recipients = $managers->when($driver, fn ($c) => $c->push($driver))->unique('id');
 
         // 3. Dispatch Emails
+        $alertKey = "low-fuel:{$this->alarmId}"; // or $alarm->id
+
         foreach ($recipients as $user) {
-            if (! empty($user->email)) {
-                Mail::to($user->email)->send(
-                    new LowFuelAlertMail($alarm, $this->fuelLitres, $this->fuelPercent)
-                );
+            if (empty($user->email)) {
+                continue;
             }
+
+            $emailKey = "alert-email-sent:{$alertKey}:" . sha1(strtolower(trim($user->email)));
+            if (Cache::has($emailKey)) {
+                continue;
+            }
+
+            Mail::to($user->email)->send(
+                new LowFuelAlertMail(/* keep your existing constructor args */)
+            );
+            Cache::put($emailKey, true, now()->addDay());
         }
 
         // 4. Dispatch single-page SMS (< 160 chars)

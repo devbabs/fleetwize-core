@@ -7,6 +7,7 @@ use App\Models\MaintenanceAlert;
 use App\Services\KudiSmsService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 
 class SendMaintenanceAlertNotification implements ShouldQueue
@@ -34,21 +35,44 @@ class SendMaintenanceAlertNotification implements ShouldQueue
         $scheduleName = $alert->schedule?->name ?? 'Scheduled service';
         $statusLabel = $this->isOverdue ? 'OVERDUE' : 'DUE SOON';
 
-        $recipients = $vehicle->company?->companyUsers()
-            ->whereIn('role', ['admin', 'company_admin', 'fleet-manager', 'fleet_manager'])
+        $managers = $vehicle->company?->companyUsers()
+            ->where(function ($query) {
+                $query->whereIn('role', ['admin', 'company_admin', 'fleet-manager', 'fleet_manager'])
+                    ->orWhereHas('assignedRole', function ($roleQuery) {
+                        $roleQuery->where('is_system', true)
+                            ->orWhereIn('slug', [
+                                'admin',
+                                'company-admin',
+                                'company_admin',
+                                'fleet-manager',
+                                'fleet_manager',
+                            ]);
+                    });
+            })
             ->with('user')
             ->get()
             ->pluck('user')
-            ->filter()
-            ->unique('id') ?? collect();
+            ->filter() ?? collect();
 
-        foreach ($recipients as $user) {
-            if (! empty($user->email)) {
-                Mail::to($user->email)->send(new MaintenanceAlertMail($alert, $this->isOverdue));
+        $alertKey = "maintenance:{$this->maintenanceAlertId}"; // or $alert->id
+
+        foreach ($managers as $user) {
+            if (empty($user->email)) {
+                continue;
             }
+
+            $emailKey = "alert-email-sent:{$alertKey}:" . sha1(strtolower(trim($user->email)));
+            if (Cache::has($emailKey)) {
+                continue;
+            }
+
+            Mail::to($user->email)->send(
+                new MaintenanceAlertMail($alert, $this->isOverdue) // keep your existing constructor args
+            );
+            Cache::put($emailKey, true, now()->addDay());
         }
 
-        $phones = $recipients->pluck('phone')->filter()->all();
+        $phones = $managers->pluck('phone')->filter()->all();
         $smsBody = "Fleetwize Alert: {$scheduleName} for {$plate} is {$statusLabel}. {$alert->description}";
         $smsBody = mb_strimwidth($smsBody, 0, 158, '...');
 

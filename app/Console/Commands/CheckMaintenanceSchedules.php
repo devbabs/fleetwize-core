@@ -131,6 +131,11 @@ class CheckMaintenanceSchedules extends Command
                 ->where('vehicle_id', $vehicle->id)
                 ->where('maintenance_schedule_id', $schedule->id)
                 ->where('acknowledged', false)
+                ->when(
+                    $isOverdue,
+                    fn ($query) => $query->where('title', 'like', '%Overdue'),
+                    fn ($query) => $query->where('title', 'like', '%Due Soon'),
+                )
                 ->exists();
 
             if ($alreadyAlerted) {
