@@ -44,6 +44,10 @@ type VehicleRow = {
     fuelLevel: number | null;
     openFaultsCount: number;
     reportedAt: string | null;
+    engineType?: string | null;
+    ignitionOn?: boolean | null;
+    activityStatus?: string | null;
+    lifecycleStatus?: string | null;
 };
 
 type VehicleFormValues = {
@@ -337,6 +341,7 @@ function toFormValues(vehicle: VehicleRow & { year?: string | null; color?: stri
         year: '',
         color: '',
         category: vehicle.category,
+        engine_type: vehicle.engineType ?? 'petrol',
         status: vehicle.status,
         mileage: String(vehicle.mileage ?? 0),
         vin: '',
