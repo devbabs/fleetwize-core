@@ -91,6 +91,23 @@
                 $normalized,
             );
 
+            // Record ignition-on / ignition-off fuel snapshots for non-EV vehicles
+            try {
+                app(\App\Services\FuelSnapshotService::class)->recordFromTelemetry(
+                    vehicle: $vehicle,
+                    currentState: $trackerState,
+                    previousState: $existingState,
+                    rawAttributes: is_array($this->position['attributes'] ?? null)
+                        ? $this->position['attributes']
+                        : [],
+                );
+            } catch (Throwable $e) {
+                Log::warning('Failed to record fuel snapshot.', [
+                    'vehicle_id' => $vehicle->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
             // Auto-fill initial vehicle mileage at installation if omitted at creation
             $detectedOdometer = $trackerState->odometer ?? $trackerState->obd_odometer;
 
