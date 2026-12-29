@@ -531,7 +531,7 @@ export default function ExpensesIndex({
                                         width={110}
                                         tick={{ fontSize: 11 }}
                                     />
-                                    <Tooltip formatter={(value: number) => formatCurrency(value)} />
+                                    <Tooltip formatter={(value) => formatCurrency(Number(value ?? 0))} />
                                     <Bar dataKey="total" name="Spend (₦)" fill="#0f172a" radius={[0, 4, 4, 0]} />
                                 </BarChart>
                             </ResponsiveContainer>

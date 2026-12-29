@@ -2145,7 +2145,7 @@ export default function VehicleShow({ vehicle: initialVehicle, documentOptions =
                                         <Select
                                             value={documentData.document_id ? String(documentData.document_id) : ''}
                                             onValueChange={(value) =>
-                                                setDocumentData('document_id', Number(value))
+                                                setDocumentData('document_id', value)
                                             }
                                         >
                                             <SelectTrigger id="document_id" className="w-full">

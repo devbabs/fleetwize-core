@@ -25,8 +25,9 @@ import CompanyLayout from '@/layouts/company/company-layout';
 import type { Paginated } from '@/types/pagination';
 import {usePermission} from '@/hooks/use-permission';
 import {
-    resolveVehicleStatus,
-    VehicleStatusBadge,
+    resolveVehicleActivityStatus,
+    VehicleActivityBadge,
+    VehicleLifecycleBadge,
 } from '@/components/company/vehicle-status-badge';
 
 type VehicleRow = {
@@ -99,7 +100,6 @@ function mergeLiveUpdate(vehicle: VehicleRow, update?: VehicleLiveUpdate): Vehic
         speed: update.speed,
         fuelLevel: update.fuelLevel,
         reportedAt: update.reportedAt,
-        status: live.status ?? row.status,
     };
 }
 
