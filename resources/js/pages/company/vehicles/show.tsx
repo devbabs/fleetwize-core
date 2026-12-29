@@ -153,6 +153,7 @@ type VehicleDetail = {
         dtcCodes?: string | null;
         status?: string | null;
         activityStatus?: string | null;
+        trackerStatus?: string | null;
     } | null;
     trips: Trip[];
     faults: Fault[];
@@ -162,7 +163,7 @@ type VehicleDetail = {
     serviceEntries: ServiceEntry[];
     issues: Issue[];
 
-    maintenanceSchedules: MaintenanceSchedule[];
+    maintenanceSchedules: MaintenanceScheduleItem[];
     maintenanceRecords: MaintenanceRecord[];
     maintenanceAlerts: MaintenanceAlert[];
 };
@@ -172,17 +173,22 @@ type MaintenanceSchedule = {
     name: string;
     distanceIntervalKm: number | null;
     timeIntervalDays: number | null;
+    baselineOdometerKm: number | null;
+    lastServiceOdometerKm: number | null;
+    lastMaintainedAt: string | null;
+    distanceSinceServiceKm: number | null;
+    remainingKm: number | null;
+    daysRemaining: number | null;
+    status: 'healthy' | 'due_soon' | 'overdue';
     active: boolean;
-    lastMaintainedAt?: string | null;
 };
-
 type MaintenanceRecord = {
     id: number;
+    scheduleName?: string | null; // <-- ADD (fixes line 2024)
     maintainedAt: string | null;
     odometerKm: number;
     notes: string | null;
     maintenanceScheduleId: number | null;
-    scheduleName?: string | null;
 };
 
 type DocumentOption = {

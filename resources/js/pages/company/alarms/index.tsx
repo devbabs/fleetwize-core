@@ -52,11 +52,11 @@ type Filters = {
     date_to?: string | null;
 };
 
-type Props = { 
-    events: Paginated<AlarmEvent>; 
-    vehicles: VehicleOption[]; 
-    eventTypes: string[]; 
-    filters: Filters; 
+type Props = {
+    events: Paginated<AlarmEvent>;
+    vehicles: VehicleOption[];
+    eventTypes: string[];
+    filters: Filters;
 };
 
 function severityBadge(severity: AlarmDefinition['severity'], label: string) {
