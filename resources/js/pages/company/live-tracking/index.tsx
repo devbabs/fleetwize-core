@@ -136,6 +136,24 @@ export default function LiveTrackingIndex({ vehicles: initialVehicles }: { vehic
     const [leaflet, setLeaflet] = useState<LeafletComponents | null>(null);
     const markerRefs = useRef(new Map<number, LeafletCircleMarker>());
 
+    const VALID_VEHICLE_STATUSES = new Set<VehicleStatus>([
+        'offline',
+        'idle',
+        'online_idle',
+        'moving',
+        'idling',
+        'parked',
+    ]);
+
+    function normalizeVehicleStatus(
+        status: string | null | undefined,
+        fallback: VehicleStatus,
+    ): VehicleStatus {
+        return status && VALID_VEHICLE_STATUSES.has(status as VehicleStatus)
+            ? (status as VehicleStatus)
+            : fallback;
+    }
+
     useEffect(() => {
         let cancelled = false;
 
@@ -157,7 +175,18 @@ export default function LiveTrackingIndex({ vehicles: initialVehicles }: { vehic
     }, []);
 
     useVehicleLiveUpdates((update) => {
-        setVehicles((prev) => prev.map((vehicle) => (vehicle.id === update.id ? { ...vehicle, ...update } : vehicle)));
+        // setVehicles((prev) => prev.map((vehicle) => (vehicle.id === update.id ? { ...vehicle, ...update } : vehicle)));
+        setVehicles((prev) =>
+            prev.map((vehicle) =>
+                vehicle.id === update.id
+                    ? {
+                        ...vehicle,
+                        ...update,
+                        status: normalizeVehicleStatus(update.status, vehicle.status),
+                    }
+                    : vehicle,
+            ),
+        );
     });
 
     const statusFiltered = useMemo(
