@@ -6,6 +6,7 @@ use App\Http\Controllers\Company\Concerns\ResolvesCompany;
 use App\Http\Controllers\Controller;
 use App\Models\Vehicle;
 use App\Models\VehicleFuelEntry;
+use App\Models\VehicleFuelSnapshot;
 use App\Models\Vendor;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
@@ -24,6 +25,17 @@ class FuelController extends Controller
 
     // Fallback Naira/L price if no receipts have been logged in the selected period
     private const DEFAULT_PRICE_PER_LITRE = 1200.0;
+
+    private const LINE_PALETTE = [
+        '#89c44b', // Brand Green
+        '#2563eb', // Blue
+        '#d97706', // Amber
+        '#7c3aed', // Violet
+        '#dc2626', // Red
+        '#0891b2', // Cyan
+        '#0f172a', // Brand Navy
+        '#db2777', // Pink
+    ];
 
     public function index(Request $request): Response
     {
@@ -47,11 +59,24 @@ class FuelController extends Controller
             ->where('company_id', $company->id)
             ->with('trackerState:vehicle_id,odometer,fuel_level,fuel_level_percent,reported_at')
             ->orderBy('license_plate')
-            ->get(['id', 'license_plate', 'make', 'model', 'mileage']);
+            ->get(['id', 'license_plate', 'make', 'model', 'mileage', 'engine_type']);
 
-        $scopedVehicleIds = $vehicleId
-            ? $vehicles->where('id', $vehicleId)->pluck('id')->all()
-            : $vehicles->pluck('id')->all();
+        $fuelVehicles = $vehicles->filter(
+            fn (Vehicle $v) => ($v->engine_type ?? Vehicle::ENGINE_PETROL) !== Vehicle::ENGINE_EV
+        )->values();
+
+        $evVehiclesCount = $vehicles->count() - $fuelVehicles->count();
+
+        $scopedVehicles = $vehicleId
+            ? $vehicles->where('id', $vehicleId)->values()
+            : $vehicles;
+
+        $scopedVehicleIds = $scopedVehicles->pluck('id')->all();
+
+        $scopedFuelVehicleIds = $scopedVehicles
+            ->filter(fn (Vehicle $v) => ($v->engine_type ?? Vehicle::ENGINE_PETROL) !== Vehicle::ENGINE_EV)
+            ->pluck('id')
+            ->all();
 
         // 1. Paginated Manual Fuel Receipts Ledger
         $entriesQuery = VehicleFuelEntry::query()
@@ -79,7 +104,7 @@ class FuelController extends Controller
                 'meterReading' => $entry->meter_reading !== null ? round((float) $entry->meter_reading, 1) : null,
             ]);
 
-        // 2. Manual Receipts Aggregates (overall + per-vehicle + daily)
+        // 2. Manual Receipts Aggregates
         $receiptTotals = DB::table('vehicle_fuel_entries')
             ->where('company_id', $company->id)
             ->when($vehicleId, fn ($q) => $q->where('vehicle_id', $vehicleId))
@@ -112,9 +137,9 @@ class FuelController extends Controller
             ->get()
             ->keyBy('vehicle_id');
 
-        // 3. Telematics Trip Aggregates (CAN fuel burned, distance, idle time, behavior)
+        // 3. Telematics Trip Aggregates (scoped to non-EV vehicles for fuel/idle loss)
         $tripBaseQuery = DB::table('vehicle_trips')
-            ->whereIn('vehicle_id', empty($scopedVehicleIds) ? [0] : $scopedVehicleIds)
+            ->whereIn('vehicle_id', empty($scopedFuelVehicleIds) ? [0] : $scopedFuelVehicleIds)
             ->when($startDate, fn ($q) => $q->where('start_time', '>=', $startDate->copy()->startOfDay()));
 
         $tripTotals = (clone $tripBaseQuery)
@@ -147,7 +172,6 @@ class FuelController extends Controller
             ? round($totalCost / $totalDistanceKm, 2)
             : null;
 
-        // Variance = Purchased Receipts - Telematics Fuel Burned (positive = potential over-billing / leakage)
         $varianceLitres = ($purchasedLitres > 0 && $burnedLitres > 0)
             ? round($purchasedLitres - $burnedLitres, 1)
             : null;
@@ -155,7 +179,125 @@ class FuelController extends Controller
         $idleWasteLitres = round(($totalIdleMinutes / 60) * self::IDLE_LITRES_PER_HOUR, 1);
         $idleWasteCost = round($idleWasteLitres * $avgPricePerLitre, 2);
 
-        // 4. Per-Vehicle Efficiency & Reconciliation Breakdown (FM-01 & FM-02)
+        // 4. Ignition-On Fuel Level Line Chart (Phase 3, Item 7)
+        $ignitionSnapshots = empty($scopedFuelVehicleIds)
+            ? collect()
+            : VehicleFuelSnapshot::query()
+                ->whereIn('vehicle_id', $scopedFuelVehicleIds)
+                ->where('event_type', VehicleFuelSnapshot::EVENT_IGNITION_ON)
+                ->when($startDate, fn ($q) => $q->where('recorded_at', '>=', $startDate->copy()->startOfDay()))
+                ->orderBy('recorded_at')
+                ->orderBy('id')
+                ->get();
+
+        $ignitionSnapshotCounts = $ignitionSnapshots
+            ->groupBy('vehicle_id')
+            ->map(fn ($group) => $group->count());
+
+        $hasLitresData = $ignitionSnapshots->contains(fn (VehicleFuelSnapshot $s) => $s->fuel_litres !== null && $s->fuel_litres > 0);
+        $hasPercentData = $ignitionSnapshots->contains(fn (VehicleFuelSnapshot $s) => $s->fuel_percent !== null && $s->fuel_percent > 0);
+
+        $requestedMetric = $request->string('metric', 'litres')->toString();
+        $fuelMetric = in_array($requestedMetric, ['litres', 'percent'], true)
+            ? $requestedMetric
+            : 'litres';
+
+        // Automatically switch to percent when only tank percentage sensors are present
+        if ($fuelMetric === 'litres' && ! $hasLitresData && $hasPercentData) {
+            $fuelMetric = 'percent';
+        }
+
+        $vehiclesById = $vehicles->keyBy('id');
+        $seriesMeta = [];
+        $colorIdx = 0;
+        $lastByVehicle = [];
+        $pointsByTimestamp = [];
+
+        foreach ($ignitionSnapshots as $snapshot) {
+            $vid = $snapshot->vehicle_id;
+            $veh = $vehiclesById->get($vid);
+            if (! $veh) {
+                continue;
+            }
+
+            $value = $fuelMetric === 'percent' ? $snapshot->fuel_percent : $snapshot->fuel_litres;
+            if ($value === null) {
+                continue;
+            }
+
+            $plate = $veh->license_plate ?? "Vehicle #{$vid}";
+            $engineType = $veh->engine_type ?? Vehicle::ENGINE_PETROL;
+
+            if (! isset($seriesMeta[$vid])) {
+                $seriesMeta[$vid] = [
+                    'vehicleId' => $vid,
+                    'plate' => $plate,
+                    'label' => trim("{$veh->make} {$veh->model}") ?: $plate,
+                    'engineType' => $engineType,
+                    'color' => self::LINE_PALETTE[$colorIdx % count(self::LINE_PALETTE)],
+                    'dataKey' => "v_{$vid}",
+                    'pointsCount' => 0,
+                    'latestLitres' => null,
+                    'latestPercent' => null,
+                ];
+                $colorIdx++;
+            }
+
+            $prev = $lastByVehicle[$vid] ?? null;
+            $delta = null;
+            if ($prev !== null) {
+                $prevVal = $fuelMetric === 'percent' ? $prev['percent'] : $prev['litres'];
+                if ($prevVal !== null) {
+                    $delta = round((float) $value - (float) $prevVal, 1);
+                }
+            }
+
+            $seriesMeta[$vid]['pointsCount']++;
+            $seriesMeta[$vid]['latestLitres'] = $snapshot->fuel_litres !== null ? round($snapshot->fuel_litres, 1) : $seriesMeta[$vid]['latestLitres'];
+            $seriesMeta[$vid]['latestPercent'] = $snapshot->fuel_percent ?? $seriesMeta[$vid]['latestPercent'];
+
+            $tsSec = $snapshot->recorded_at->getTimestamp();
+            $lagosTime = $snapshot->recorded_at->copy()->timezone('Africa/Lagos');
+
+            if (! isset($pointsByTimestamp[$tsSec])) {
+                $pointsByTimestamp[$tsSec] = [
+                    'ts' => $tsSec * 1000,
+                    'label' => $lagosTime->format('M d, H:i'),
+                    'fullDate' => $lagosTime->format('M d, Y g:i A') . ' WAT',
+                ];
+            }
+
+            $pointsByTimestamp[$tsSec]["v_{$vid}"] = $fuelMetric === 'percent'
+                ? (int) $value
+                : round((float) $value, 1);
+
+            $pointsByTimestamp[$tsSec]["meta_{$vid}"] = [
+                'plate' => $plate,
+                'engineType' => $engineType,
+                'litres' => $snapshot->fuel_litres !== null ? round($snapshot->fuel_litres, 1) : null,
+                'percent' => $snapshot->fuel_percent,
+                'odometerKm' => $snapshot->odometer_km !== null ? round($snapshot->odometer_km, 0) : null,
+                'delta' => $delta,
+                'unit' => $fuelMetric === 'percent' ? '%' : 'L',
+            ];
+
+            $lastByVehicle[$vid] = [
+                'litres' => $snapshot->fuel_litres,
+                'percent' => $snapshot->fuel_percent,
+            ];
+        }
+
+        ksort($pointsByTimestamp);
+
+        $ignitionFuelChart = [
+            'metric' => $fuelMetric,
+            'hasLitresData' => $hasLitresData,
+            'hasPercentData' => $hasPercentData,
+            'series' => array_values($seriesMeta),
+            'points' => array_values($pointsByTimestamp),
+        ];
+
+        // 5. Per-Vehicle Efficiency & Reconciliation Breakdown
         $tripsByVehicle = (clone $tripBaseQuery)
             ->groupBy('vehicle_id')
             ->selectRaw('
@@ -169,9 +311,10 @@ class FuelController extends Controller
             ->get()
             ->keyBy('vehicle_id');
 
-        $vehicleBreakdown = $vehicles
-            ->when($vehicleId, fn ($col) => $col->where('id', $vehicleId))
-            ->map(function (Vehicle $v) use ($receiptsByVehicle, $tripsByVehicle, $avgPricePerLitre) {
+        $vehicleBreakdown = $scopedVehicles
+            ->map(function (Vehicle $v) use ($receiptsByVehicle, $tripsByVehicle, $ignitionSnapshotCounts, $avgPricePerLitre) {
+                $engineType = $v->engine_type ?? Vehicle::ENGINE_PETROL;
+                $isEv = $engineType === Vehicle::ENGINE_EV;
                 $r = $receiptsByVehicle->get($v->id);
                 $t = $tripsByVehicle->get($v->id);
 
@@ -182,24 +325,26 @@ class FuelController extends Controller
                 $vIdleMins = (int) ($t->idle_minutes ?? 0);
 
                 $vFuelUsed = $vBurned > 0 ? $vBurned : $vPurchased;
-                $vKmPerL = ($vFuelUsed > 0 && $vDistance > 0)
+                $vKmPerL = (! $isEv && $vFuelUsed > 0 && $vDistance > 0)
                     ? round($vDistance / $vFuelUsed, 2)
                     : null;
 
-                $vCostPerKm = ($vSpend > 0 && $vDistance > 0)
+                $vCostPerKm = (! $isEv && $vSpend > 0 && $vDistance > 0)
                     ? round($vSpend / $vDistance, 2)
                     : null;
 
-                $vVariance = ($vPurchased > 0 && $vBurned > 0)
+                $vVariance = (! $isEv && $vPurchased > 0 && $vBurned > 0)
                     ? round($vPurchased - $vBurned, 1)
                     : null;
 
-                $vIdleLitres = round(($vIdleMins / 60) * self::IDLE_LITRES_PER_HOUR, 1);
+                $vIdleLitres = $isEv ? 0.0 : round(($vIdleMins / 60) * self::IDLE_LITRES_PER_HOUR, 1);
 
                 return [
                     'id' => $v->id,
                     'plate' => $v->license_plate ?? "Vehicle #{$v->id}",
                     'label' => trim("{$v->make} {$v->model}") ?: '—',
+                    'engineType' => $engineType,
+                    'ignitionEventsCount' => (int) ($ignitionSnapshotCounts->get($v->id) ?? 0),
                     'purchasedLitres' => $vPurchased,
                     'burnedLitres' => $vBurned,
                     'varianceLitres' => $vVariance,
@@ -209,72 +354,39 @@ class FuelController extends Controller
                     'costPerKm' => $vCostPerKm,
                     'idleMinutes' => $vIdleMins,
                     'idleWasteCost' => round($vIdleLitres * $avgPricePerLitre, 2),
-                    'liveFuelLitres' => $v->trackerState?->fuel_level !== null
+                    'liveFuelLitres' => (! $isEv && $v->trackerState?->fuel_level !== null)
                         ? round((float) $v->trackerState->fuel_level, 1)
                         : null,
-                    'liveFuelPercent' => $v->trackerState?->fuel_level_percent !== null
+                    'liveFuelPercent' => (! $isEv && $v->trackerState?->fuel_level_percent !== null)
                         ? (int) $v->trackerState->fuel_level_percent
                         : null,
                 ];
             })
-            ->filter(fn ($row) => $row['purchasedLitres'] > 0 || $row['burnedLitres'] > 0 || $row['distanceKm'] > 0 || $row['liveFuelLitres'] !== null)
+            ->filter(fn ($row) => $row['engineType'] === Vehicle::ENGINE_EV
+                || $row['purchasedLitres'] > 0
+                || $row['burnedLitres'] > 0
+                || $row['distanceKm'] > 0
+                || $row['ignitionEventsCount'] > 0
+                || $row['liveFuelLitres'] !== null)
             ->sortByDesc('spend')
             ->values();
 
-        // 5. Daily Trend Chart Data (Purchased vs Burned Litres & Spend)
-        $chartStart = $startDate ?? Carbon::today()->subDays(29);
-
-        $dailyReceipts = DB::table('vehicle_fuel_entries')
-            ->where('company_id', $company->id)
-            ->when($vehicleId, fn ($q) => $q->where('vehicle_id', $vehicleId))
-            ->whereDate('date', '>=', $chartStart->toDateString())
-            ->groupByRaw('DATE(date)')
-            ->selectRaw('DATE(date) as day, COALESCE(SUM(litres), 0) as purchased, COALESCE(SUM(litres * price_per_litre), 0) as spend')
-            ->get()
-            ->keyBy('day');
-
-        $dailyTrips = DB::table('vehicle_trips')
-            ->whereIn('vehicle_id', empty($scopedVehicleIds) ? [0] : $scopedVehicleIds)
-            ->where('start_time', '>=', $chartStart->copy()->startOfDay())
-            ->groupByRaw('DATE(start_time)')
-            ->selectRaw('DATE(start_time) as day, COALESCE(SUM(fuel_consumed), 0) as burned, COALESCE(SUM(distance_km), 0) as distance')
-            ->get()
-            ->keyBy('day');
-
-        $dailyChart = [];
-        $cursor = $chartStart->copy();
-        $today = Carbon::today();
-        while ($cursor->lte($today)) {
-            $key = $cursor->toDateString();
-            $rDay = $dailyReceipts->get($key);
-            $tDay = $dailyTrips->get($key);
-
-            $dailyChart[] = [
-                'date' => $cursor->format('M d'),
-                'purchasedLitres' => round((float) ($rDay->purchased ?? 0), 1),
-                'burnedLitres' => round((float) ($tDay->burned ?? 0), 1),
-                'spend' => round((float) ($rDay->spend ?? 0), 0),
-            ];
-            $cursor->addDay();
-        }
-
-        // 6. FM-03 Driver Behavior Cost-Saving Insights
         // 6. FM-03 Driver Behavior Cost-Saving Insights
         $driverInsights = DB::table('vehicle_trips')
             ->join('company_users', 'vehicle_trips.company_user_id', '=', 'company_users.id')
             ->join('users', 'company_users.user_id', '=', 'users.id')
-            ->whereIn('vehicle_trips.vehicle_id', empty($scopedVehicleIds) ? [0] : $scopedVehicleIds)
+            ->whereIn('vehicle_trips.vehicle_id', empty($scopedFuelVehicleIds) ? [0] : $scopedFuelVehicleIds)
             ->when($startDate, fn ($q) => $q->where('vehicle_trips.start_time', '>=', $startDate->copy()->startOfDay()))
-            ->groupBy('company_users.id', 'users.first_name', 'users.last_name')
-            ->selectRaw("
+            ->groupBy('company_users.id', 'users.name')
+            ->selectRaw('
                 company_users.id as driver_id,
-                TRIM(CONCAT(COALESCE(users.first_name, ''), ' ', COALESCE(users.last_name, ''))) as driver_name,
+                users.name as driver_name,
                 COALESCE(SUM(vehicle_trips.distance_km), 0) as distance_km,
                 COALESCE(SUM(vehicle_trips.fuel_consumed), 0) as burned_litres,
                 COALESCE(SUM(vehicle_trips.idle_minutes), 0) as idle_minutes,
                 COALESCE(SUM(vehicle_trips.harsh_acceleration_events), 0) as harsh_accel,
                 COALESCE(SUM(vehicle_trips.overspeed_events), 0) as overspeed
-            ")
+            ')
             ->orderByDesc('idle_minutes')
             ->limit(5)
             ->get()
@@ -287,7 +399,7 @@ class FuelController extends Controller
 
                 return [
                     'driverId' => (int) $row->driver_id,
-                    'driverName' => $row->driver_name ?: 'Unknown Driver',
+                    'driverName' => $row->driver_name,
                     'distanceKm' => $dist,
                     'kmPerLitre' => ($burned > 0 && $dist > 0) ? round($dist / $burned, 2) : null,
                     'idleMinutes' => $idleMins,
@@ -309,11 +421,13 @@ class FuelController extends Controller
             'filters' => [
                 'range' => $range,
                 'vehicleId' => $vehicleId,
+                'metric' => $fuelMetric,
             ],
             'vehicles' => $vehicles->map(fn (Vehicle $v) => [
                 'id' => $v->id,
                 'plate' => $v->license_plate ?? "Vehicle #{$v->id}",
                 'label' => trim("{$v->make} {$v->model}"),
+                'engineType' => $v->engine_type ?? Vehicle::ENGINE_PETROL,
                 'currentOdometer' => $v->trackerState?->odometer ?? $v->mileage,
             ]),
             'vendors' => $vendors,
@@ -330,8 +444,10 @@ class FuelController extends Controller
                 'totalIdleMinutes' => $totalIdleMinutes,
                 'idleWasteLitres' => $idleWasteLitres,
                 'idleWasteCost' => $idleWasteCost,
+                'evVehiclesCount' => $evVehiclesCount,
+                'ignitionSnapshotsCount' => $ignitionSnapshots->count(),
             ],
-            'dailyChart' => $dailyChart,
+            'ignitionFuelChart' => $ignitionFuelChart,
             'vehicleBreakdown' => $vehicleBreakdown,
             'driverInsights' => $driverInsights,
         ]);
