@@ -112,6 +112,7 @@ type VehicleDetail = {
     trackerImei: string | null;
     trackerPhoneNumber: string | null;
     isOnline: boolean;
+    lifecycleStatus?: string | null;
     liveState: {
         latitude: number | null;
         longitude: number | null;
@@ -151,6 +152,7 @@ type VehicleDetail = {
         dtcCount?: number | null;
         dtcCodes?: string | null;
         status?: string | null;
+        activityStatus?: string | null;
     } | null;
     trips: Trip[];
     faults: Fault[];
@@ -180,6 +182,7 @@ type MaintenanceRecord = {
     odometerKm: number;
     notes: string | null;
     maintenanceScheduleId: number | null;
+    scheduleName?: string | null;
 };
 
 type DocumentOption = {

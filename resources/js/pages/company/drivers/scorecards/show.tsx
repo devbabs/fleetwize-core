@@ -41,6 +41,7 @@ interface ScorecardRecord {
     distance_km?: number;
     duration_seconds?: number;
     score_breakdown?: ScorecardBreakdown | null;
+    fuel_consumed?: number | string | null;
 }
 
 interface Props {

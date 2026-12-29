@@ -19,6 +19,8 @@ import { useVehicleLiveUpdates } from '@/hooks/use-vehicle-live-updates';
 import CompanyLayout from '@/layouts/company/company-layout';
 import { cn } from '@/lib/utils';
 
+type VehicleStatus = 'offline' | 'idle' | 'online_idle' | 'moving' | 'idling' | 'parked';
+
 type TrackedVehicle = {
     id: number;
     name: string | null;
